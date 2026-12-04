@@ -1,0 +1,120 @@
+# Publish a signed release APK to the matching GitHub Release.
+#
+# How to use:
+#   1. Create the tag and the Release in the GitHub web UI first
+#      (e.g. tag v4.1 with release notes), or let this workflow create
+#      the Release if the tag exists but has no Release yet.
+#   2. Actions -> "Publish signed release APK" -> Run workflow -> tag.
+#
+# The APK is built from the tagged source, signed with the four
+# KEYSTORE_* repository secrets, verified with apksigner/aapt, and
+# uploaded as ykt.apk + SHA256SUMS. The build fails (instead of
+# silently falling back to a debug signature) when any secret is
+# missing or the tag does not match versionName in build.gradle.
+
+name: Publish signed release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (must match versionName, e.g. v4.1)'
+        required: true
+        default: 'v4.1'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Install Android SDK components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Check signing secrets are configured
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing secret: $name"; missing=1; fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          echo "All four signing secrets are configured."
+
+      - name: Test and build the release APK
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Sign, verify and package the release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          unsigned_apk="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$unsigned_apk" ]; then
+            echo "::error::Unsigned release APK not found: $unsigned_apk"
+            exit 1
+          fi
+          umask 077
+          keystore="$(mktemp "$RUNNER_TEMP/signing.XXXXXXXX.keystore")"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset KEYSTORE_BASE64
+          mkdir -p dist
+          "$apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "env:KEYSTORE_PASSWORD" --key-pass "env:KEY_PASSWORD" \
+            --v1-signing-enabled true --v2-signing-enabled true \
+            --v3-signing-enabled true --v4-signing-enabled false \
+            --out dist/ykt.apk "$unsigned_apk"
+          "$apksigner" verify --print-certs dist/ykt.apk
+          package="$("$aapt" dump badging dist/ykt.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          version_code="$("$aapt" dump badging dist/ykt.apk | sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p")"
+          version_name="$("$aapt" dump badging dist/ykt.apk | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")"
+          echo "package=$package versionCode=$version_code versionName=$version_name"
+          if [ "v$version_name" != "$RELEASE_TAG" ]; then
+            echo "::error::Release tag $RELEASE_TAG does not match APK versionName $version_name."
+            exit 1
+          fi
+          (cd dist && sha256sum ykt.apk > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Upload APK and checksums to the Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/ykt.apk dist/SHA256SUMS --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/ykt.apk dist/SHA256SUMS \
+              --generate-notes --title "${RELEASE_TAG#v}"
+          fi
+          gh release view "$RELEASE_TAG" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[] | .name]}'
