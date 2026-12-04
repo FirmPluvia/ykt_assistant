@@ -1,3 +1,14 @@
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <!-- Custom service hosts are selected at runtime. Their clients also require per-origin consent. -->
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">yuketang.cn</domain>
+        <domain includeSubdomains="true">xuetangx.com</domain>
+        <domain includeSubdomains="true">youdao.com</domain>
+        <domain includeSubdomains="true">qiniup.com</domain>
+        <domain includeSubdomains="true">qq.com</domain>
+        <domain includeSubdomains="true">qiniucdn.com</domain>
+        <domain includeSubdomains="true">clouddn.com</domain>
+        <domain includeSubdomains="true">qbox.me</domain>
+    </domain-config>
 </network-security-config>
