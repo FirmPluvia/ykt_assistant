@@ -46,6 +46,36 @@ public class AiUiTest {
     @Test public void settingsNeverPrefillStoredKeyAndBlankSavePreservesIt()throws Exception{
         javax.crypto.KeyGenerator g=javax.crypto.KeyGenerator.getInstance("AES");g.init(128);javax.crypto.SecretKey secret=g.generateKey();AiSettings settings=new AiSettings(activity,new AiSettings.CipherCodec(create->secret));settings.save("https://ai.example/v1","model","saved-private-key",false,false,false,false,()->false);AtomicBoolean saved=new AtomicBoolean();settingsDialog=new AiSettingsDialog(activity,settings,worker,()->saved.set(true));settingsDialog.show();EditText key=root().findViewWithTag("ai-key");assertEquals("",key.getText().toString());assertTrue(key.getHint().toString().contains("已保存"));click("保存 AI 配置");waitFor(saved::get);assertEquals("saved-private-key",settings.read().key);
     }
+    @Test public void httpRequiresConfirmationAndIsScopedToTheConfirmedOrigin() throws Exception {
+        AiSettings settings=new AiSettings(activity);
+        settingsDialog=new AiSettingsDialog(activity,settings,worker,()->{});
+        settingsDialog.show();
+        EditText endpoint=root().findViewWithTag("ai-endpoint");
+        EditText model=root().findViewWithTag("ai-model");
+        endpoint.setText("http://192.168.1.20:8000/v1");
+        model.setText("model");
+        android.widget.CheckBox allow=(android.widget.CheckBox)find("允许 HTTP");
+        assertFalse(allow.isChecked());
+        click("保存 AI 配置");
+        assertFalse(settings.preview().configured());
+        click("允许 HTTP");
+        assertNotNull(find("允许 AI 答题 使用 HTTP？"));
+        assertFalse(allow.isChecked());
+        root().findViewWithTag("card-close").performClick();
+        ShadowLooper.idleMainLooper();
+        assertFalse(allow.isChecked());
+        click("允许 HTTP");
+        click("确认使用 HTTP");
+        assertTrue(allow.isChecked());
+        endpoint.setText("http://192.168.1.20:8001/v1");
+        assertFalse(allow.isChecked());
+        click("允许 HTTP");
+        click("确认使用 HTTP");
+        click("保存 AI 配置");
+        waitFor(()->settings.preview().configured());
+        assertEquals("http://192.168.1.20:8001/v1/chat/completions",settings.read().endpoint.toString());
+    }
+
     @Test public void analysisSubmitFillsAndSendsOnlyOnExplicitTap()throws Exception {
         configure(false);show();click("AI 分析");waitFor(()->find("分析完成")!=null);assertEquals(0,api.submissions);click("提交");waitFor(()->q.submitted);assertEquals(java.util.Collections.singleton("B"),q.selected);assertEquals(1,api.submissions);assertNotNull(find("已提交"));
     }

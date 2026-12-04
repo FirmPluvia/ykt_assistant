@@ -13,7 +13,7 @@ public class HistoryModelsTest {
     @Test public void missingOrFailedAttendanceIsNeverReportedAsAbsentOrSigned() throws Exception {
         assertEquals("未返回签到记录",new LessonReport("l",null,null,null,null).attendanceLabel());
         LessonReport unknown=new LessonReport("l",null,RainApi.object("detail",RainApi.object("valid",0,"checkInTime",0)),null,null);
-        assertFalse(unknown.signed()); assertEquals("签到待确认",unknown.attendanceLabel());
+        assertFalse(unknown.signed()); assertEquals("待确认",unknown.attendanceLabel());
         LessonReport confirmed=new LessonReport("l",null,RainApi.object("detail",RainApi.object("valid",1,"checkInTime",1767225600000L,"checkInName","扫二维码")),null,null);
         assertTrue(confirmed.signed()); assertEquals(1767225600000L,confirmed.checkinTime());
         assertFalse(new LessonReport("l",null,confirmed.detail,null,"network error").signed());
@@ -28,16 +28,23 @@ public class HistoryModelsTest {
     }
     @Test public void endedAndSuccessfullyReadUnconfirmedAttendanceBecomesAbsent() throws Exception {
         JSONObject info=RainApi.object("end",System.currentTimeMillis()-1000),detail=RainApi.object("detail",RainApi.object("valid",0,"checkInTime",0));
-        LessonReport report=new LessonReport("l",info,detail,null,null); assertTrue(report.ended()); assertTrue(report.absent()); assertEquals("未签到",report.attendanceLabel());
-        LessonReport missingFields=new LessonReport("l",info,new JSONObject(),null,null); assertEquals("未签到",missingFields.attendanceLabel());
+        LessonReport report=new LessonReport("l",info,detail,null,null); assertTrue(report.ended()); assertTrue(report.absent()); assertEquals("缺勤",report.attendanceLabel());
+        LessonReport missingFields=new LessonReport("l",info,new JSONObject(),null,null); assertEquals("缺勤",missingFields.attendanceLabel());
     }
     @Test public void futureOrOngoingLessonsAndNetworkErrorsAreNotMarkedAbsent() throws Exception {
         JSONObject detail=RainApi.object("detail",RainApi.object("valid",0,"checkInTime",0));
-        for(long end:new long[]{0,System.currentTimeMillis()+60000}) { LessonReport report=new LessonReport("l",RainApi.object("end",end),detail,null,null); assertFalse(report.absent()); assertEquals("签到待确认",report.attendanceLabel()); }
+        for(long end:new long[]{0,System.currentTimeMillis()+60000}) { LessonReport report=new LessonReport("l",RainApi.object("end",end),detail,null,null); assertFalse(report.absent()); assertEquals("待确认",report.attendanceLabel()); }
         JSONObject past=RainApi.object("end",System.currentTimeMillis()-1000);
         assertEquals("签到信息暂不可用",new LessonReport("l",past,null,null,"network error").attendanceLabel());
         assertFalse(new LessonReport("l",past,detail,"info failed",null).absent());
     }
+    @Test public void ongoingClassroomReportIsPendingEvenWithAnEarlySignInRecord() throws Exception {
+        JSONObject info=RainApi.object("start",System.currentTimeMillis()-60000,"end",0);
+        JSONObject detail=RainApi.object("detail",RainApi.object("valid",1,"checkInTime",1767225600000L));
+        assertEquals("待确认",new LessonReport("l",info,detail,null,null).attendanceLabel());
+        assertEquals("待确认",new LessonReport("l",info,null,null,"network error").attendanceLabel());
+    }
+
     @Test public void confirmedAttendanceRemainsSignedAfterClassEnds() throws Exception {
         LessonReport report=new LessonReport("l",RainApi.object("end",System.currentTimeMillis()-1000),RainApi.object("detail",RainApi.object("valid",1,"checkInTime",1767225600000L)),null,null);
         assertFalse(report.absent()); assertEquals("已签到",report.attendanceLabel());

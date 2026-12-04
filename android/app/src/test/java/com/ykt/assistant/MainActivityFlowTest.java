@@ -65,6 +65,24 @@ public class MainActivityFlowTest {
         server.enqueue(response("{\"data\":[{\"course_id\":\"math\",\"course_name\":\"数学课\"},{\"course_id\":\"english\",\"course_name\":\"英语课\"}]}"));
         server.enqueue(response("{\"code\":0,\"data\":{\"onLessonClassrooms\":"+(live?"[{\"courseId\":\"math\",\"lessonId\":\"lesson\"}]":"[]")+"}}"));
     }
+    @Test public void scheduledConnectionRecallsAddressAndUsesASavedTokenHint() throws Exception {
+        android.content.SharedPreferences options=activity.getSharedPreferences("ykt_task_server",0);
+        options.edit().putString("origin","https://tasks.example.invalid:8443/").putString("token","ciphertext").commit();
+        call("openTaskSettings");
+        Dialog dialog=ShadowDialog.getLatestDialog();
+        View root=dialog.getWindow().getDecorView();
+        java.util.List<EditText> fields=new java.util.ArrayList<>();
+        for(View view:all(root))if(view instanceof EditText)fields.add((EditText)view);
+        assertEquals(2,fields.size());
+        assertEquals("https://tasks.example.invalid:8443/",fields.get(0).getText().toString());
+        assertEquals("",fields.get(1).getText().toString());
+        assertEquals("已保存访问令牌，留空继续使用",fields.get(1).getHint().toString());
+        assertNotNull(find(root,"连接服务器"));
+        assertNull(find(root,"正在验证服务器…"));
+        fields.get(0).setText("https://tasks.example.invalid:9443/");
+        assertEquals("访问令牌",fields.get(1).getHint().toString());
+    }
+
     @Test public void userAgentCardShowsOnlyDeviceSummaryButEditorKeepsTheFullHeader() throws Exception {
         loggedIn(); String ua=UserAgent.defaultFor("17","AAP-AN00","HONORAAP-AN00"); activity.getSharedPreferences("native_preferences",0).edit().putString(UserAgent.KEY,ua).commit(); set("tab",2); call("render"); assertNotNull(find(root(),"YOUR OWN LEARNING SPACE")); assertNotNull(find(root(),"Android 17; AAP-AN00")); assertNull(find(root(),ua)); TextView edit=(TextView)find(root(),"修改"),cookie=(TextView)find(root(),"管理 Cookie"); assertEquals(edit.getLayoutParams().height,cookie.getLayoutParams().height); assertEquals(edit.getLayoutParams().width,cookie.getLayoutParams().width); click(root(),"修改"); Dialog settings=ShadowDialog.getLatestDialog(); EditText input=(EditText)all(settings.getWindow().getDecorView()).stream().filter(v->v instanceof EditText).findFirst().get(); assertEquals(ua,input.getText().toString());
     }
@@ -282,13 +300,26 @@ public class MainActivityFlowTest {
     @Test public void switchingTabsDuringDynamicCredentialReadCannotNavigateBackIntoReader() throws Exception {
         try(MockWebServer server=new MockWebServer()) { RainApi api=installEntryApi(server); setLiveCatalog(); CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1); api.configure(new RainApiTest.Lessons() { @Override public JSONObject read(String host,String uid,String lesson) throws Exception { entered.countDown(); release.await(3,TimeUnit.SECONDS); return RainApi.object("bearer","saved-http","lessonToken","saved-ws"); } }); openLiveActivity(); assertTrue(entered.await(3,TimeUnit.SECONDS)); View tab=find(root(),"课堂"); assertNotNull(tab); assertTrue(((View)tab.getParent()).performClick()); release.countDown(); waitFor(()->!workBusy()); assertEquals(0,get("tab")); assertNull(api.lesson()); assertEquals(1,server.getRequestCount()); }
     }
+    private void openFirstFeedCard() throws Exception {
+        View card=((ViewGroup)get("feedRows")).getChildAt(0);
+        assertEquals("feed-card",card.getTag());
+        assertTrue(card.performClick());
+    }
+
     private boolean historyBusy() { try { return (Boolean)get("loadingActivities")||(Boolean)get("loadingReport")||(Boolean)get("loadingHistory")||!((java.util.Set<?>)get("attendanceLoading")).isEmpty(); } catch(Exception e) { throw new RuntimeException(e); } }
     @Test public void historyFeedOpensFullOriginalWithoutMutatingLiveLesson() throws Exception {
         try(MockWebServer server=new MockWebServer()) {
             installHistoryApi(server,false); RainApi api=(RainApi)get("api"); api.checkin("live-lesson");
             JSONObject live=RainApi.object("id","live-presentation","title","实时课件","slides",new JSONArray()); set("presentation",live); set("currentCourse","当前课堂");
-            set("tab",1); call("showFeed"); waitFor(() -> !historyBusy()); assertNotNull(find(root(),"已签到")); assertNotNull(find(root(),"历史数学课")); assertTrue(all(root()).stream().anyMatch(v -> v instanceof TextView&&((TextView)v).getText().toString().startsWith("签到于 "))); assertNotNull(find(root(),"动态")); assertNull(find(root(),"课件"));
-            View detail=find(root(),"查看详情"); assertNotNull(detail); assertTrue(((View)detail.getParent().getParent()).performClick()); waitFor(() -> !historyBusy());
+            set("tab",1); call("showFeed"); waitFor(() -> !historyBusy()); assertNotNull(find(root(),"已签到")); assertNotNull(find(root(),"历史数学课")); assertNotNull(find(root(),"动态")); assertNull(find(root(),"课件"));
+            ViewGroup card=(ViewGroup)((ViewGroup)get("feedRows")).getChildAt(0);
+            View signed=card.findViewWithTag("attendance-check"),absent=card.findViewWithTag("attendance-cross");
+            assertEquals(View.VISIBLE,signed.getVisibility());
+            assertEquals(View.GONE,absent.getVisibility());
+            android.widget.LinearLayout status=(android.widget.LinearLayout)card.findViewWithTag("feed-attendance");
+            assertSame(card.getChildAt(1),status);
+            assertEquals(android.view.Gravity.CENTER_VERTICAL,((android.widget.LinearLayout.LayoutParams)status.getLayoutParams()).gravity);
+            assertNull(find(root(),"查看详情")); openFirstFeedCard(); waitFor(() -> !historyBusy());
             assertNull(find(root(),"示例一班")); assertNotNull(find(root(),"扫二维码 · APP")); assertNotNull(find(root(),"函数与极限")); assertFalse(all(root()).stream().anyMatch(v -> v instanceof TextView&&((TextView)v).getText().toString().startsWith("这里查看的是课堂报告与回顾")));
             click(root(),"查看原版课件"); waitFor(() -> !historyBusy()); assertEquals(3,get("dynamicView")); assertNotNull(find(root(),"34 页 · 原版课件"));
             click(root(),"刷新课件"); waitFor(() -> !historyBusy()); assertNotNull(find(root(),"34 页 · 原版课件"));
@@ -296,6 +327,58 @@ public class MainActivityFlowTest {
             assertTrue(activity.getSharedPreferences("native_preferences",0).getBoolean("follow",true)); assertSame(live,get("presentation")); assertEquals("live-lesson",api.lesson());
             activity.onBackPressed(); assertEquals(1,get("dynamicView")); activity.onBackPressed(); assertEquals(0,get("dynamicView"));
             call("resetAccount"); assertNull(get("activityFeed")); assertNull(get("selectedReport")); assertNull(get("historyPresentation")); assertTrue(((java.util.Map<?,?>)get("reports")).isEmpty());
+        }
+    }
+    @Test public void historicalExercisesReadOnlyUseTheCurrentStudentsClassroomIdentity() throws Exception {
+        try(MockWebServer server=new MockWebServer()) {
+            installHistoryApi(server,false);
+            okhttp3.mockwebserver.Dispatcher existing=server.getDispatcher();
+            List<okhttp3.mockwebserver.RecordedRequest> exerciseRequests=new java.util.concurrent.CopyOnWriteArrayList<>();
+            server.setDispatcher(new okhttp3.mockwebserver.Dispatcher(){
+                @Override public MockResponse dispatch(okhttp3.mockwebserver.RecordedRequest request) throws InterruptedException {
+                    String path=request.getRequestUrl().encodedPath();
+                    if(path.equals("/api/v3/classroom-report/student/detail"))return response(
+                        "{\"data\":{\"detail\":{\"identityId\":67890123},\"problem\":{\"studentList\":[{\"problemId\":1818477814161945472}]}}}");
+                    if(path.equals("/api/v3/classroom-report/student/review")){
+                        exerciseRequests.add(request);
+                        return response("{\"data\":{\"timelineList\":["
+                            +"{\"hasProblem\":true,\"sendProblem\":false,\"problem\":{\"problemId\":999,\"body\":\"未发布题目\"}},"
+                            +"{\"hasProblem\":true,\"sendProblem\":true,\"problem\":{\"problemId\":1818477814161945472,\"body\":\"判断连续性\"}}]}}");
+                    }
+                    if(path.equals("/api/v3/classroom-report/problem/student-answer")){
+                        exerciseRequests.add(request);
+                        return response("{\"data\":{\"content\":{\"problemId\":1818477814161945472,\"body\":\"判断连续性\","
+                            +"\"answer\":[\"A\"],\"options\":[{\"key\":\"A\",\"value\":\"连续\"}]},"
+                            +"\"problem\":{\"problemId\":\"1818477814161945472\",\"result\":[\"A\"],\"score\":100,\"correct\":true}}}");
+                    }
+                    return existing.dispatch(request);
+                }
+            });
+            set("tab",1); call("showFeed"); waitFor(()->!historyBusy());
+            openFirstFeedCard();
+            waitFor(()->!historyBusy());
+            click(root(),"查看课堂习题");
+            View sheet=ShadowDialog.getLatestDialog().getWindow().getDecorView();
+            waitFor(()->find(sheet,"1  判断连续性")!=null);
+            assertNull(find(sheet,"2  未发布题目"));
+            click(sheet,"1  判断连续性");
+            waitFor(()->find(sheet,"我的答案")!=null);
+            assertNotNull(find(sheet,"正确答案"));
+            assertNotNull(find(sheet,"100"));
+            assertNotNull(find(sheet,"A  连续"));
+            assertNull(find(sheet,"提交答案"));
+            assertEquals(2,exerciseRequests.size());
+            okhttp3.mockwebserver.RecordedRequest answer=exerciseRequests.get(1);
+            assertEquals("GET",answer.getMethod());
+            assertNull(answer.getHeader("Authorization"));
+            assertEquals("history-1",answer.getRequestUrl().queryParameter("lesson_id"));
+            assertEquals("67890123",answer.getRequestUrl().queryParameter("identityId"));
+            assertEquals("1818477814161945472",answer.getRequestUrl().queryParameter("problemId"));
+            click(sheet,"返回习题列表");
+            assertNotNull(find(sheet,"1  判断连续性"));
+            closeCard(sheet);
+            assertEquals(1,get("dynamicView"));
+            assertNull(((RainApi)get("api")).lesson());
         }
     }
     private void prepareSingleImageReader(MockWebServer server) throws Exception {
@@ -331,7 +414,7 @@ public class MainActivityFlowTest {
         }
     }
     @Test public void historyAttendanceNetworkErrorIsNotReportedAsAbsent() throws Exception {
-        try(MockWebServer server=new MockWebServer()) { installHistoryApi(server,true); set("tab",1); call("showFeed"); waitFor(() -> !historyBusy()); assertNotNull(find(root(),"签到信息暂不可用")); assertNull(find(root(),"未签到")); assertNull(find(root(),"已签到")); }
+        try(MockWebServer server=new MockWebServer()) { installHistoryApi(server,true); set("tab",1); call("showFeed"); waitFor(() -> !historyBusy()); assertNotNull(find(root(),"签到信息暂不可用")); assertNull(find(root(),"缺勤")); assertNull(find(root(),"已签到")); }
     }
     @Test public void dynamicsTabBeforeLoginOffersLoginInsteadOfRequiringCurrentLesson() throws Exception {
         View label=find(root(),"动态"); assertNotNull(label); assertTrue(((View)label.getParent()).performClick()); assertNotNull(find(root(),"课堂动态")); assertNotNull(find(root(),"登录后查看课堂动态")); assertNotNull(find(root(),"扫码登录"));
@@ -421,7 +504,8 @@ public class MainActivityFlowTest {
         loggedIn(); ActivityFeed feed=ActivityFeed.from(new JSONArray().put(RainApi.object("coursewareType",14,"coursewareId","old-lesson","coursewareTitle","历史课堂","courseName","历史课程")));
         JSONObject info=RainApi.object("lessonId","old-lesson","courseName","历史课程","lessonName","历史课堂","teacherName","教师","classroomName","班级","start",1767225600000L,"end",1767229200000L);
         set("selectedActivity",feed.entries.get(0)); set("selectedReport",new LessonReport("old-lesson",info,RainApi.object("detail",RainApi.object("valid",0,"checkInTime",0,"checkInName","无效方式占位","checkInChannel","无效渠道占位")),null,null)); set("tab",1); set("dynamicView",1); call("render");
-        assertNotNull(find(root(),"未签到")); assertNull(find(root(),"签到待确认")); assertNull(find(root(),"签到时间")); assertNull(find(root(),"签到方式")); assertNull(find(root(),"签到渠道")); assertNull(find(root(),"无效方式占位")); assertNull(find(root(),"无效渠道占位"));
+        TextView absent=(TextView)find(root(),"缺勤");
+        assertNotNull(absent); assertEquals(0xffa23332,absent.getCurrentTextColor()); assertNull(find(root(),"待确认")); assertNull(find(root(),"签到时间")); assertNull(find(root(),"签到方式")); assertNull(find(root(),"签到渠道")); assertNull(find(root(),"无效方式占位")); assertNull(find(root(),"无效渠道占位"));
     }
     private JSONArray cachedActivityRows() throws Exception {
         JSONArray rows=FeedTimelineTest.rows(1,20); rows.put(0,RainApi.object("id","class-event","coursewareType",14,"coursewareId","history-1","courseName","历史数学课","coursewareTitle","第一讲","teacher","示例老师","createTime",9999,"sort","cursor-1")); return rows;
@@ -442,7 +526,7 @@ public class MainActivityFlowTest {
             } });
             try {
                 set("tab",1); call("showFeed"); waitFor(() -> heads.get()==1); assertEquals(20,((ActivityFeed)get("activityFeed")).entries.size()); assertEquals(10,((ViewGroup)get("feedRows")).getChildCount()); assertNotNull(find(root(),"历史数学课")); release.countDown(); waitFor(() -> !historyBusy()); assertEquals(20,((ActivityFeed)get("activityFeed")).entries.size()); assertEquals("cursor-20",((ActivityFeed)get("activityFeed")).nextCursor); assertEquals(0,reports.get());
-                View link=find(root(),"查看详情"); assertNotNull(link); assertTrue(((View)link.getParent().getParent()).performClick()); waitFor(() -> !historyBusy()); click(root(),"查看原版课件"); waitFor(() -> !historyBusy()); assertEquals(3,get("dynamicView")); assertEquals(0,reports.get()); activity.onBackPressed(); activity.onBackPressed(); call("loadMoreActivities"); assertEquals(20,((ViewGroup)get("feedRows")).getChildCount()); assertEquals(java.util.Arrays.asList(""),cursors); call("loadMoreActivities"); waitFor(() -> !pagingBusy()&&!historyBusy()); assertEquals(25,((ActivityFeed)get("activityFeed")).entries.size()); assertEquals(java.util.Arrays.asList("","cursor-20"),cursors); assertEquals(0,reports.get());
+                openFirstFeedCard(); waitFor(() -> !historyBusy()); click(root(),"查看原版课件"); waitFor(() -> !historyBusy()); assertEquals(3,get("dynamicView")); assertEquals(0,reports.get()); activity.onBackPressed(); activity.onBackPressed(); call("loadMoreActivities"); assertEquals(20,((ViewGroup)get("feedRows")).getChildCount()); assertEquals(java.util.Arrays.asList(""),cursors); call("loadMoreActivities"); waitFor(() -> !pagingBusy()&&!historyBusy()); assertEquals(25,((ActivityFeed)get("activityFeed")).entries.size()); assertEquals(java.util.Arrays.asList("","cursor-20"),cursors); assertEquals(0,reports.get());
                 call("flushActivityCache"); ((java.util.concurrent.ExecutorService)get("feedIo")).submit(() -> {}).get(5,TimeUnit.SECONDS); JSONObject disk=store.session(((RainApi)get("api")).host(),((JSONObject)get("user")).optString("user_id")).read(); assertNotNull(disk); assertEquals(25,ActivitySnapshot.decode(disk).timeline.visible.entries.size());
                 call("loadActivities"); waitFor(() -> !pagingBusy()); assertEquals(10,((ViewGroup)get("feedRows")).getChildCount()); assertEquals(25,((ActivityFeed)get("activityFeed")).entries.size()); int beforeExpand=cursors.size(); click(root(),"加载更多动态"); assertEquals(25,((ViewGroup)get("feedRows")).getChildCount()); assertEquals(beforeExpand,cursors.size());
             } finally { release.countDown(); }
@@ -463,7 +547,7 @@ public class MainActivityFlowTest {
                     return new MockResponse().setResponseCode(404);
                 } catch(Exception e) { throw new AssertionError(e); }
             } });
-            try { set("tab",1); call("showFeed"); waitFor(() -> details.get()==1); View link=find(root(),"查看详情"); assertNotNull(link); ((View)link.getParent().getParent()).performClick(); assertEquals(true,get("loadingReport")); release.countDown(); waitFor(() -> !historyBusy()); assertEquals(1,details.get()); assertEquals(1,infos.get()); assertNotNull(find(root(),"已签到")); } finally { release.countDown(); }
+            try { set("tab",1); call("showFeed"); waitFor(() -> details.get()==1); openFirstFeedCard(); assertEquals(true,get("loadingReport")); release.countDown(); waitFor(() -> !historyBusy()); assertEquals(1,details.get()); assertEquals(1,infos.get()); assertNotNull(find(root(),"已签到")); } finally { release.countDown(); }
         }
     }
 

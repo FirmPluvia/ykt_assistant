@@ -41,6 +41,27 @@ public class CardDialogTest {
     @Test public void scrollViewportKeepsFixedRoundedOutline() {
         android.widget.ScrollView scroll=new android.widget.ScrollView(activity);android.widget.TextView content=new android.widget.TextView(activity);content.setHeight(3000);scroll.addView(content);dialog.setContentView(scroll);View card=dialog.findViewById(android.R.id.content).findViewWithTag("card-rounded-viewport");assertNotNull(card);assertTrue("viewport must clip its children",card.getClipToOutline());card.layout(0,0,360,500);card.getBackground().setBounds(0,0,360,500);android.graphics.Outline before=new android.graphics.Outline();card.getBackground().getOutline(before);assertTrue("outline must stay rounded",before.getRadius()>0);scroll.scrollTo(0,900);android.graphics.Outline after=new android.graphics.Outline();card.getBackground().getOutline(after);assertEquals(before.getRadius(),after.getRadius(),0);assertEquals(0,card.getScrollY());
     }
+    @Test public void centeredCardLeavesVerticalMarginAndScrollsTallContent() {
+        CardDialog centered=new CardDialog(activity,460,true);
+        try {
+            LinearLayout content=new LinearLayout(activity);
+            content.addView(new View(activity),new LinearLayout.LayoutParams(-1,900));
+            centered.setContentView(content);
+            centered.show();
+            android.view.ViewGroup card=centered.findViewById(android.R.id.content)
+                .findViewWithTag("card-rounded-viewport");
+            int width=View.MeasureSpec.makeMeasureSpec(360,View.MeasureSpec.EXACTLY);
+            int height=View.MeasureSpec.makeMeasureSpec(500,View.MeasureSpec.AT_MOST);
+            card.measure(width,height);
+            card.layout(0,0,360,card.getMeasuredHeight());
+            int margin=Math.round(24*activity.getResources().getDisplayMetrics().density);
+            assertEquals(500-margin,card.getMeasuredHeight());
+            assertTrue(card.getChildAt(0).canScrollVertically(1));
+        } finally {
+            centered.dismiss();
+        }
+    }
+
     @Test public void cardWrapsShortContentAndLetsTallContentScrollAtBottom() {
         android.view.WindowManager.LayoutParams window=dialog.getWindow().getAttributes();
         assertEquals(android.view.Gravity.BOTTOM,window.gravity & android.view.Gravity.VERTICAL_GRAVITY_MASK);
