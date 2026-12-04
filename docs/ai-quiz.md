@@ -1,6 +1,6 @@
 # AI 答题辅助
 
-在“我的 → AI 答题 → 配置 AI”填写兼容 OpenAI Chat Completions 的 HTTPS 接口、模型名称与 API Key。可填写 Base URL（例如 `https://example.com/v1`）或完整 `/chat/completions` 地址；不接受 HTTP、URL 内账号密码、查询参数与片段。Key 可留空以使用无需认证的接口，已有 Key 时输入框保持空白，保存空白表示保留原 Key，可通过“清除 AI 配置”一起删除。
+在“我的 → 高级服务 → 配置 AI”填写兼容 OpenAI Chat Completions 的接口地址、模型名称与 API Key。可填写 Base URL（例如 `https://example.com/v1`）或完整 `/chat/completions` 地址；默认使用 HTTPS。若服务仅支持 HTTP，填写地址后打开「允许 HTTP」并确认。授权只用于确认的主机和端口，API Key、题目和所附图片会以明文传输。URL 仍不接受账号密码、查询参数与片段。Key 可留空以使用无需认证的接口，已有 Key 时输入框保持空白，保存空白表示保留原 Key，可通过“清除 AI 配置”一起删除。
 
 Key 使用 Android Keystore 的 AES-GCM 加密后写入内部私有 SharedPreferences，其他配置明文保存，不与雨课堂账号绑定。退出雨课堂不会清除 AI 配置；可在设置中单独清除。真实设备 Keystore 与第三方接口需自行验证。
 
