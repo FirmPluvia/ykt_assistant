@@ -19,20 +19,23 @@ import android.widget.ScrollView;
 /** Card close is a real cancellation, preserving cancellation and cleanup callbacks. */
 final class CardDialog extends Dialog {
     private final int maxWidthDp;
+    private final boolean centered;
     private ImageButton close;
     private boolean cancelAllowed=true;
     CardDialog(Context context) { this(context,520); }
-    CardDialog(Context context,int maxWidthDp) {
+    CardDialog(Context context,int maxWidthDp) { this(context,maxWidthDp,false); }
+    CardDialog(Context context,int maxWidthDp,boolean centered) {
         super(context);
         this.maxWidthDp=maxWidthDp;
+        this.centered=centered;
         Window window=getWindow();
         float density=context.getResources().getDisplayMetrics().density;
         window.setBackgroundDrawableResource(android.R.color.transparent);
-        window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-        window.setWindowAnimations(R.style.CardWindowAnimation);
+        window.setGravity(centered?Gravity.CENTER:Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        window.setWindowAnimations(centered?android.R.style.Animation_Dialog:R.style.CardWindowAnimation);
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         WindowManager.LayoutParams params=window.getAttributes();
-        params.y=Math.round(12*density);
+        params.y=centered?0:Math.round(12*density);
         params.dimAmount=.32f;
         window.setAttributes(params);
     }
@@ -53,7 +56,14 @@ final class CardDialog extends Dialog {
         card.setBackground(shape); card.setClipToOutline(true); card.setTag("card-rounded-viewport");
         View viewport=content;
         if(!(content instanceof ScrollView)) {
-            ScrollView scroll=new ScrollView(getContext());
+            ScrollView scroll=centered?new ScrollView(getContext()){
+                @Override protected void onMeasure(int widthSpec,int heightSpec){
+                    int margin=Math.round(24*getResources().getDisplayMetrics().density);
+                    int available=MeasureSpec.getMode(heightSpec)==MeasureSpec.UNSPECIFIED
+                        ?getResources().getDisplayMetrics().heightPixels:MeasureSpec.getSize(heightSpec);
+                    super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(Math.max(1,available-margin),MeasureSpec.AT_MOST));
+                }
+            }:new ScrollView(getContext());
             scroll.addView(content,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
             viewport=scroll;

@@ -240,10 +240,15 @@ public class RainApi implements AutoCloseable {
     void awaitQrAuthorization(String token) throws Exception { require(token,"二维码 token"); call("/api/v3/user/login",object("token",token),false); }
     public JSONObject pollQr(String token) throws Exception { awaitQrAuthorization(token); return profile(); }
     private void require(String value,String name) throws Failure { if(value==null||value.trim().isEmpty()) throw new Failure("请填写"+name,400); }
-    public JSONObject courses() throws Exception {
+    JSONArray learningCourses() throws Exception {
         JSONArray list=call("/v/course_meta/learning_list/",null,false).json.optJSONArray("data");
+        if(list==null)throw new Failure("课程返回结构与文档不一致",502);
+        return list;
+    }
+    public JSONObject courses() throws Exception {
+        JSONArray list=learningCourses();
         JSONObject live=call("/api/v3/classroom/on-lesson",null,false).json.optJSONObject("data");
-        if(list==null||live==null||live.optJSONArray("onLessonClassrooms")==null) throw new Failure("课程返回结构与文档不一致",502);
+        if(live==null||live.optJSONArray("onLessonClassrooms")==null) throw new Failure("课程返回结构与文档不一致",502);
         return object("courses",list,"live",live.getJSONArray("onLessonClassrooms"));
     }
     /** Read-only history calls use account cookies, never classroom Bearer or check-in. */
@@ -264,6 +269,38 @@ public class RainApi implements AutoCloseable {
     }
     public JSONObject lessonInfo(String id) throws Exception { return report("/api/v3/classroom-report/student/lesson-info",id); }
     public JSONObject lessonDetail(String id) throws Exception { return report("/api/v3/classroom-report/student/detail",id); }
+    HistoryExercises historyExercises(String lesson,JSONObject cachedDetail) throws Exception {
+        JSONObject detail=cachedDetail,review=null;
+        Exception detailFailure=null;
+        if(detail==null)try { detail=lessonDetail(lesson); } catch(Exception error) { detailFailure=error; }
+        try { review=report("/api/v3/classroom-report/student/review",lesson); }
+        catch(Exception error){
+            HistoryExercises available=HistoryExercises.from(lesson,detail,null,"部分习题暂不可用");
+            if(!available.entries.isEmpty())return available;
+            if(detailFailure instanceof Failure&&((Failure)detailFailure).code==401)throw detailFailure;
+            throw error;
+        }
+        if(review.optJSONArray("timelineList")==null){
+            HistoryExercises available=HistoryExercises.from(lesson,detail,null,"部分习题暂不可用");
+            if(!available.entries.isEmpty())return available;
+            throw new Failure("课堂习题列表暂不可用",502);
+        }
+        return HistoryExercises.from(lesson,detail,review,detail==null?"暂时无法读取个人作答":"");
+    }
+    JSONObject historyExercise(HistoryExercises history,HistoryExercises.Entry question) throws Exception {
+        require(history.identity,"课堂身份信息");
+        if(!history.entries.contains(question))throw new Failure("这道题不在当前课堂习题中",400);
+        HttpUrl url=base.resolve("/api/v3/classroom-report/problem/student-answer").newBuilder()
+            .addQueryParameter("identityId",history.identity).addQueryParameter("problemId",question.id)
+            .addQueryParameter("lesson_id",history.lesson).addQueryParameter("front_time",String.valueOf(System.currentTimeMillis())).build();
+        JSONObject data=call(url.encodedPath()+"?"+url.encodedQuery(),null,false).json.optJSONObject("data");
+        if(data==null)throw new Failure("未取得习题详情",502);
+        for(String key:new String[]{"content","problem"}){
+            String returned=LessonQuiz.id(data.optJSONObject(key),"problemId");
+            if(!returned.isEmpty()&&!returned.equals(question.id))throw new Failure("习题与所选题目不一致",409);
+        }
+        return data;
+    }
     String resolveLessonQr(LessonQr.Payload payload) throws Exception {
         if(payload.lessonId!=null) return payload.lessonId;
         JSONObject data=call("/api/v3/app/scan",object("url",payload.url),false).json.optJSONObject("data");

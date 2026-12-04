@@ -8,8 +8,13 @@ final class AiConfig {
     final String model,key;
     final boolean jsonMode,includeImage,autoFill;
     AiConfig(String address,String model,String key,boolean jsonMode,boolean includeImage,boolean autoFill) {
+        this(address,model,key,jsonMode,includeImage,autoFill,"");
+    }
+    AiConfig(String address,String model,String key,boolean jsonMode,boolean includeImage,boolean autoFill,String httpApproval) {
         HttpUrl url=HttpUrl.parse(address==null?"":address.trim());
-        if(url==null||!"https".equals(url.scheme())||!url.username().isEmpty()||!url.password().isEmpty()||url.query()!=null||url.fragment()!=null) throw new IllegalArgumentException("请输入无用户名、查询参数或片段的 HTTPS 接口地址");
+        if(url==null||!url.username().isEmpty()||!url.password().isEmpty()||url.query()!=null||url.fragment()!=null)
+            throw new IllegalArgumentException("请输入无用户名、查询参数或片段的接口地址");
+        if(!ServiceHttpConsent.allows(url,httpApproval))throw new IllegalArgumentException("请输入 HTTPS 地址，或确认开启「允许 HTTP」");
         String path=url.encodedPath().replaceAll("/+$","");
         if(path.isEmpty()) path="/v1";
         if(!path.endsWith("/chat/completions")) path+="/chat/completions";

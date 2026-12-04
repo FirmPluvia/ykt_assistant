@@ -43,6 +43,8 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     private static final int GREEN=0xff2c5846,INK=0xff263d32,MUTED=0xff7e8d81,BG=0xfff7f9f5,LINE=0xffe3e9df,PALE=0xffedf3e9,WHITE=0xffffffff;
     private static final String PROJECT_URL="https://github.com/FirmPluvia/ykt_assistant";
+    private static final int ATTENDANCE_WARNING=0xffa23332;
+    private static final int ATTENDANCE_CHECK=7,ATTENDANCE_CROSS=8,ATTENDANCE_PENDING=9;
     private static final int SAVE=42,SAVE_IMAGE=44,SCAN_LESSON=46;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
@@ -548,23 +550,79 @@ public class MainActivity extends Activity {
     private void setLabel(TextView view,String value) { if(!view.getText().toString().equals(value)) view.setText(value); }
     private final class FeedCard {
         ActivityFeed.Entry entry;
-        final LinearLayout view;
-        final TextView kind,timestamp,course,title,teacher,attendance,checkin;
+        final LinearLayout view, status;
+        final TextView course,title,metadata,attendance;
+        final View signedIcon,absentIcon,pendingIcon;
+
         FeedCard(ActivityFeed.Entry entry) {
-            this.entry=entry; view=compactCard(); LinearLayout top=row(); kind=pill("课堂记录",GREEN,PALE); top.addView(kind); timestamp=text("",11,MUTED,false); timestamp.setGravity(Gravity.END); top.addView(timestamp,new LinearLayout.LayoutParams(0,-2,1)); view.addView(top); gap(view,8);
-            course=text("",16,INK,true); course.setMaxLines(2); course.setEllipsize(android.text.TextUtils.TruncateAt.END); view.addView(course); gap(view,5); title=text("",12,INK,false); title.setMaxLines(2); title.setEllipsize(android.text.TextUtils.TruncateAt.END); view.addView(title); gap(view,5); teacher=text("",11,MUTED,false); view.addView(teacher); gap(view,8);
-            LinearLayout footer=row(),labels=column(); attendance=text("",12,MUTED,true); attendance.setSingleLine(true); attendance.setEllipsize(android.text.TextUtils.TruncateAt.END); labels.addView(attendance); gap(labels,3);
-            checkin=text("",11,MUTED,false); checkin.setSingleLine(true); checkin.setEllipsize(android.text.TextUtils.TruncateAt.END); labels.addView(checkin);
-            footer.addView(labels,new LinearLayout.LayoutParams(0,-2,1)); footer.addView(text("查看详情",12,GREEN,true)); view.addView(footer);
-            view.setFocusable(true); view.setOnClickListener(v -> openActivity(this.entry)); bind(entry);
+            view=compactCard();
+            view.setOrientation(LinearLayout.HORIZONTAL);
+            view.setGravity(Gravity.CENTER_VERTICAL);
+            view.setPadding(dp(14),dp(11),dp(14),dp(11));
+            view.setMinimumHeight(dp(76));
+            view.setTag("feed-card");
+            LinearLayout summary=column();
+            course=text("",15,INK,true);
+            course.setMaxLines(2);
+            course.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            summary.addView(course);
+            title=text("",12,INK,false);
+            title.setMaxLines(2);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams titleSpace=lp(-1,-2);
+            titleSpace.topMargin=dp(4);
+            summary.addView(title,titleSpace);
+            metadata=text("",11,MUTED,false);
+            metadata.setMaxLines(2);
+            metadata.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            gap(summary,5);
+            summary.addView(metadata);
+            view.addView(summary,new LinearLayout.LayoutParams(0,-2,1));
+
+            status=column();
+            status.setGravity(Gravity.CENTER);
+            status.setTag("feed-attendance");
+            signedIcon=new Icon(MainActivity.this,ATTENDANCE_CHECK,GREEN);
+            absentIcon=new Icon(MainActivity.this,ATTENDANCE_CROSS,ATTENDANCE_WARNING);
+            pendingIcon=new Icon(MainActivity.this,ATTENDANCE_PENDING,MUTED);
+            pendingIcon.setTag("attendance-pending");
+            signedIcon.setTag("attendance-check");
+            absentIcon.setTag("attendance-cross");
+            status.addView(signedIcon,lp(22,22));
+            status.addView(absentIcon,lp(22,22));
+            status.addView(pendingIcon,lp(22,22));
+            attendance=text("",11,MUTED,true);
+            attendance.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams statusText=lp(-1,-2);
+            statusText.topMargin=dp(3);
+            status.addView(attendance,statusText);
+            LinearLayout.LayoutParams statusSpace=lp(64,-2);
+            statusSpace.leftMargin=dp(8);
+            statusSpace.gravity=Gravity.CENTER_VERTICAL;
+            view.addView(status,statusSpace);
+
+            view.setFocusable(true);
+            view.setOnClickListener(v->openActivity(this.entry));
+            bind(entry);
         }
+
         void bind(ActivityFeed.Entry entry) {
-            this.entry=entry; LessonReport report=reports.get(entry.lessonId());
-            setLabel(kind,entry.kind()); setLabel(timestamp,time(report!=null&&report.start()>0?report.start():entry.created())); setLabel(course,entry.course()); setLabel(title,entry.title()); setLabel(teacher,entry.teacher());
-            setLabel(attendance,entry.lessonId().isEmpty()?"详情请在官方雨课堂查看":report==null?"正在查询签到信息…":report.attendanceLabel()); attendance.setTextColor(report!=null&&report.signed()?GREEN:MUTED);
-            boolean signed=report!=null&&report.signed(); setLabel(checkin,signed?"签到于 "+time(report.checkinTime()):"");
-            // Reserve the second line while metadata loads so earlier cards do not shift the viewport.
-            checkin.setVisibility(signed?View.VISIBLE:View.INVISIBLE);
+            this.entry=entry;
+            boolean classroom=!entry.lessonId().isEmpty();
+            LessonReport report=classroom?reports.get(entry.lessonId()):null;
+            setLabel(course,entry.course());
+            setLabel(title,entry.title());
+            title.setVisibility(entry.course().equals(entry.title())?View.GONE:View.VISIBLE);
+            String stamp=time(report!=null&&report.start()>0?report.start():entry.created());
+            String teacher=ActivityFeed.label(entry.raw,"teacher","");
+            setLabel(metadata,entry.kind()+" · "+stamp+(teacher.isEmpty()?"":" · "+teacher));
+            status.setVisibility(classroom?View.VISIBLE:View.GONE);
+            String label=classroom?activityAttendance(entry.lessonId(),report):"";
+            signedIcon.setVisibility("已签到".equals(label)?View.VISIBLE:View.GONE);
+            absentIcon.setVisibility("缺勤".equals(label)?View.VISIBLE:View.GONE);
+            pendingIcon.setVisibility("待确认".equals(label)?View.VISIBLE:View.GONE);
+            setLabel(attendance,label);
+            attendance.setTextColor(attendanceColor(label));
         }
     }
     private void bindFeed() {
@@ -598,7 +656,7 @@ public class MainActivity extends Activity {
             if(card==null) { card=new FeedCard(entry); feedCards.put(key,card); } else card.bind(entry);
             if(feedRows.indexOfChild(card.view)!=position) {
                 if(card.view.getParent()==feedRows) feedRows.removeView(card.view);
-                LinearLayout.LayoutParams params=lp(-1,-2); params.bottomMargin=dp(12); feedRows.addView(card.view,position,params);
+                LinearLayout.LayoutParams params=lp(-1,-2); params.bottomMargin=dp(8); feedRows.addView(card.view,position,params);
             }
             position++;
         }
@@ -773,7 +831,11 @@ public class MainActivity extends Activity {
         section("课堂信息",loadingReport?"更新中…":"刷新记录",() -> { if(!loadingReport) loadActivityReport(true); });
         LinearLayout details=compactCard(); detailLine(details,"任课教师",ActivityFeed.label(info,"teacherName",entry.teacher())); detailLine(details,"上课时间",report!=null&&report.start()>0?time(report.start()):"尚未取得课堂时间"); detailLine(details,"下课时间",report!=null&&report.end()>0?time(report.end()):"未提供");
         if(report!=null&&report.infoError!=null) details.addView(text("课堂信息暂未更新："+report.infoError,11,MUTED,false)); addCard(details);
-        attendanceCard(report);
+        attendanceCard(entry.lessonId(),report);
+        if(report!=null&&report.ended()) {
+            body.addView(button("查看课堂习题",false,this::openHistoryExercises));
+            gap(body,12);
+        }
         CourseCatalog.Entry live=liveActivityEntry(entry); if(live!=null) { body.addView(button("进入实时课堂",true,() -> confirmCheckin(live))); gap(body,10); }
         section("课堂课件",null,null); JSONArray decks=report==null?new JSONArray():report.presentations();
         if(decks.length()==0) emptyCard(loadingReport?"正在读取课件信息":"暂未取得可查看的课件",loadingReport?"正在获取这堂课的课堂报告。":"可刷新记录；部分课堂可能没有展示课件。",loadingReport?null:"刷新记录",() -> loadActivityReport(true));
@@ -784,11 +846,184 @@ public class MainActivity extends Activity {
         if(historyError!=null) { body.addView(text("课件加载失败："+historyError,12,0xffa35445,false)); gap(body,16); }
     }
 
-    private void attendanceCard(LessonReport report) {
+    private void openHistoryExercises() {
+        if(selectedActivity==null||selectedReport==null||!selectedReport.ended()||api==null||api.isClosed())return;
+        RainApi owner=api;
+        String lesson=selectedActivity.lessonId();
+        int revision=historyRevision;
+        JSONObject detail=selectedReport.detailError==null?selectedReport.detail:null;
+        Sheet sheet=createSheet("课堂习题","查看本次课堂已发布的题目与答题记录");
+        LinearLayout contents=column();
+        sheet.panel.addView(contents,lp(-1,-2));
+        contents.addView(text("正在加载习题…",13,MUTED,false));
+        showSheet(sheet);
+        work(()->owner.historyExercises(lesson,detail),history->{
+            if(historyExercisesCurrent(sheet,owner,lesson,revision))showHistoryExerciseList(sheet,contents,owner,history,revision);
+        },e->{
+            if(!historyExercisesCurrent(sheet,owner,lesson,revision))return;
+            contents.removeAllViews();
+            contents.addView(text("习题加载失败："+error(e),13,MUTED,false));
+            gap(contents,12);
+            contents.addView(button("重试",false,()->{sheet.dialog.dismiss();openHistoryExercises();}));
+        });
+    }
+
+    private boolean historyExercisesCurrent(Sheet sheet,RainApi owner,String lesson,int revision) {
+        return sheet.dialog.isShowing()&&api==owner&&tab==1&&dynamicView==DETAIL&&historyRevision==revision
+            &&selectedActivity!=null&&lesson.equals(selectedActivity.lessonId());
+    }
+
+    private void showHistoryExerciseList(Sheet sheet,LinearLayout contents,RainApi owner,HistoryExercises history,int revision) {
+        contents.removeAllViews();
+        if(!history.partialError.isEmpty()){
+            contents.addView(text(history.partialError,12,MUTED,false));
+            gap(contents,8);
+        }
+        if(history.entries.isEmpty()){
+            contents.addView(text("这堂课没有可查看的习题",14,MUTED,false));
+            return;
+        }
+        int index=0;
+        for(HistoryExercises.Entry question:history.entries){
+            int number=++index;
+            Button item=button(number+"  "+historyText(question.title(number)),false,
+                ()->showHistoryExercise(sheet,contents,owner,history,question,number,revision));
+            item.setMaxLines(2);
+            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            contents.addView(item);
+            gap(contents,8);
+        }
+    }
+
+    private void showHistoryExercise(Sheet sheet,LinearLayout contents,RainApi owner,HistoryExercises history,
+        HistoryExercises.Entry question,int number,int revision) {
+        if(!historyExercisesCurrent(sheet,owner,history.lesson,revision))return;
+        LinearLayout details=column();
+        drawHistoryExercise(contents,details,question,number,null,"正在读取答题记录…");
+        sheet.dialog.findViewById(android.R.id.content).post(()->{
+            android.widget.ScrollView scroll=findHistoryExerciseScroll(contents);
+            if(scroll!=null)scroll.scrollTo(0,0);
+        });
+        if(history.identity.isEmpty()){
+            drawHistoryExercise(contents,details,question,number,null,"未取得当前账号的课堂身份信息");
+            addHistoryExerciseBack(contents,sheet,owner,history,revision);
+            return;
+        }
+        work(()->owner.historyExercise(history,question),result->{
+            if(!historyExercisesCurrent(sheet,owner,history.lesson,revision))return;
+            drawHistoryExercise(contents,details,question,number,result,"");
+            addHistoryExerciseImage(details,sheet,owner,history,revision,result.optJSONObject("content"));
+            addHistoryExerciseBack(contents,sheet,owner,history,revision);
+        },e->{
+            if(!historyExercisesCurrent(sheet,owner,history.lesson,revision))return;
+            drawHistoryExercise(contents,details,question,number,null,"答题记录暂不可用："+error(e));
+            addHistoryExerciseBack(contents,sheet,owner,history,revision);
+        });
+    }
+
+    private android.widget.ScrollView findHistoryExerciseScroll(View view) {
+        for(android.view.ViewParent parent=view.getParent();parent!=null;parent=parent.getParent()){
+            if(parent instanceof android.widget.ScrollView)return (android.widget.ScrollView)parent;
+        }
+        return null;
+    }
+
+    private void drawHistoryExercise(LinearLayout contents,LinearLayout details,HistoryExercises.Entry question,
+        int number,JSONObject result,String notice) {
+        contents.removeAllViews();
+        details.removeAllViews();
+        contents.addView(details,lp(-1,-2));
+        JSONObject spec=result==null?null:result.optJSONObject("content");
+        if(spec==null)spec=question.content;
+        String title=historyText(spec.optString("body",question.title(number)));
+        details.addView(text(title.isEmpty()?"第 "+number+" 题":title,17,INK,true));
+        JSONArray options=spec.optJSONArray("options");
+        if(options!=null)for(int i=0;i<options.length();i++){
+            JSONObject option=options.optJSONObject(i);
+            if(option==null)continue;
+            gap(details,8);
+            details.addView(text(option.optString("key","")+"  "+historyText(option.optString("value","")),14,INK,false));
+        }
+        if(!notice.isEmpty()){
+            gap(details,12);
+            details.addView(text(notice,12,MUTED,false));
+        }
+        if(result==null)return;
+        JSONObject response=result.optJSONObject("problem");
+        LinearLayout record=compactCard();
+        String submitted=response==null?"":historyText(HistoryExercises.answer(response.opt("result")));
+        String correct=historyText(HistoryExercises.answer(spec.opt("answer")));
+        detailLine(record,"我的答案",submitted.isEmpty()?"未返回答题记录":submitted);
+        if(!correct.isEmpty())detailLine(record,"正确答案",correct);
+        if(response!=null&&response.opt("score") instanceof Number)detailLine(record,"得分",response.optString("score"));
+        if(response!=null&&response.opt("correct") instanceof Boolean){
+            detailLine(record,"判定",response.optBoolean("correct")?"正确":"错误");
+        }
+        String explanation=historyText(spec.optString("remark",""));
+        if(!explanation.isEmpty())detailLine(record,"解析",explanation);
+        gap(details,14);
+        details.addView(record);
+    }
+
+    private String historyText(String value) {
+        return android.text.Html.fromHtml(value,android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim();
+    }
+
+    private void addHistoryExerciseBack(LinearLayout contents,Sheet sheet,RainApi owner,HistoryExercises history,int revision) {
+        gap(contents,12);
+        contents.addView(button("返回习题列表",false,()->showHistoryExerciseList(sheet,contents,owner,history,revision)));
+    }
+
+    private void addHistoryExerciseImage(LinearLayout details,Sheet sheet,RainApi owner,HistoryExercises history,int revision,JSONObject spec) {
+        if(spec==null||spec.optString("cover","").isEmpty())return;
+        gap(details,8);
+        details.addView(button("查看题目图片",false,()->{
+            Sheet imageSheet=createSheet("题目图片","可双指缩放查看");
+            ZoomImageView image=new ZoomImageView(this);
+            imageSheet.panel.addView(image,lp(-1,185));
+            TextView message=text("正在加载图片…",12,MUTED,false);
+            imageSheet.panel.addView(message);
+            showSheet(imageSheet);
+            work(()->SlideExporter.decode(owner.slideImage(spec),2048),bitmap->{
+                if(imageSheet.dialog.isShowing()&&historyExercisesCurrent(sheet,owner,history.lesson,revision)){
+                    image.setImageBitmap(bitmap); message.setVisibility(View.GONE);
+                }else bitmap.recycle();
+            },e->{if(imageSheet.dialog.isShowing())message.setText(error(e));});
+        }));
+    }
+
+    private String activityAttendance(String lessonId,LessonReport report) {
+        if(catalog!=null&&(report==null||!report.ended())){
+            for(CourseCatalog.Entry course:catalog.entries(false)){
+                if(course.live!=null&&lessonId.equals(course.live.optString("lessonId")))return "待确认";
+            }
+        }
+        return report==null?"查询中":report.attendanceLabel();
+    }
+
+    private static int attendanceColor(String status) {
+        if("已签到".equals(status))return GREEN;
+        return "缺勤".equals(status)?ATTENDANCE_WARNING:MUTED;
+    }
+
+    private void attendanceCard(String lessonId,LessonReport report) {
         LinearLayout check=column(); check.setPadding(dp(16),dp(14),dp(16),dp(14)); check.setBackground(bg(WHITE,16,LINE));
         LinearLayout top=row(); top.addView(text("签到记录",14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
-        String status=report==null?"正在查询":report.attendanceLabel(); boolean signed=report!=null&&report.signed(); boolean absent=report!=null&&report.absent();
-        top.addView(pill(status,signed?GREEN:absent?0xffa35b4a:MUTED,signed?PALE:absent?0xfffaf0eb:BG)); check.addView(top);
+        String status=activityAttendance(lessonId,report);
+        boolean signed="已签到".equals(status),absent="缺勤".equals(status),pending="待确认".equals(status);
+        if(signed||absent||pending){
+            int color=attendanceColor(status);
+            LinearLayout badge=row();
+            badge.setPadding(dp(9),dp(4),dp(9),dp(4));
+            badge.setBackground(bg(signed?PALE:absent?0xfffaf0eb:BG,20,0));
+            badge.addView(new Icon(this,signed?ATTENDANCE_CHECK:absent?ATTENDANCE_CROSS:ATTENDANCE_PENDING,color),lp(16,16));
+            TextView label=text(status,11,color,true);
+            LinearLayout.LayoutParams stamp=lp(-2,-2);
+            stamp.leftMargin=dp(4);
+            badge.addView(label,stamp);
+            top.addView(badge);
+        }else top.addView(pill(status,MUTED,BG));
+        check.addView(top);
         if(signed) {
             gap(check,10); TextView stamp=text(time(report.checkinTime()),13,INK,true); check.addView(stamp);
             JSONObject attendance=report.attendance(); String method=ActivityFeed.label(attendance,"checkInName",""),channel=ActivityFeed.label(attendance,"checkInChannel","");
@@ -917,12 +1152,472 @@ public class MainActivity extends Activity {
         accountSection("请求设置"); LinearLayout ua=compactCard(),uaRow=row(),uaNames=column(); uaNames.addView(text("User-Agent",14,INK,true)); gap(uaNames,4); TextView preview=text(UserAgent.deviceSummary(UserAgent.current(prefs)),11,MUTED,false); preview.setSingleLine(true); preview.setEllipsize(android.text.TextUtils.TruncateAt.END); uaNames.addView(preview); LinearLayout.LayoutParams uaNameParams=new LinearLayout.LayoutParams(0,-2,1); uaNameParams.rightMargin=dp(8); uaRow.addView(uaNames,uaNameParams); TextView editUa=accountAction("修改",this::userAgentSettings); editUa.setContentDescription("修改 User-Agent"); uaRow.addView(editUa,lp(104,44)); ua.addView(uaRow); addAccountCard(ua);
         if(user!=null) { LinearLayout management=compactCard(),line=row(); line.addView(text("Cookie 管理",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); line.addView(accountAction("管理 Cookie",this::openCookieSettings),lp(104,44)); management.addView(line); addAccountCard(management); }
         else { LinearLayout cookieLogin=compactCard(),line=row(); line.addView(text("使用 Cookie",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); line.addView(accountAction("Cookie 登录",this::openCookieLogin),lp(104,44)); cookieLogin.addView(line); addAccountCard(cookieLogin); }
-        LinearLayout aiCard=compactCard(),aiRow=row(),aiNames=column(); aiNames.addView(text("AI 答题",14,INK,true)); gap(aiNames,4); TextView aiSummary=text(new AiSettings(this).preview().summary(),11,MUTED,false); aiSummary.setSingleLine(true); aiSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); aiNames.addView(aiSummary); aiRow.addView(aiNames,new LinearLayout.LayoutParams(0,-2,1)); aiRow.addView(accountAction("配置 AI",this::openAiSettings),lp(104,44)); aiCard.addView(aiRow); addAccountCard(aiCard);
         SyncSettings sync=syncSettings();if(sync!=null&&sync.available()){LinearLayout syncCard=compactCard(),syncRow=row();syncRow.addView(text("同步请求",14,INK,true),new LinearLayout.LayoutParams(0,-2,1));syncRow.addView(accountAction("同步设置",this::openSyncSettings),lp(104,44));syncCard.addView(syncRow);addAccountCard(syncCard);}
+        accountSection("高级服务");
+        LinearLayout aiCard=compactCard(),aiRow=row(),aiNames=column(); aiNames.addView(text("AI 答题",14,INK,true)); gap(aiNames,4); TextView aiSummary=text(new AiSettings(this).preview().summary(),11,MUTED,false); aiSummary.setSingleLine(true); aiSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); aiNames.addView(aiSummary); aiRow.addView(aiNames,new LinearLayout.LayoutParams(0,-2,1)); aiRow.addView(accountAction("配置 AI",this::openAiSettings),lp(104,44)); aiCard.addView(aiRow); addAccountCard(aiCard);
+        LinearLayout taskCard=compactCard(),taskRow=row();
+        taskRow.addView(text("定时签到",14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
+        taskRow.addView(accountAction("管理任务",this::openTaskSettings),lp(104,44));
+        taskCard.addView(taskRow);
+        addAccountCard(taskCard);
         accountSection("使用小提示"); LinearLayout guide=compactCard(); guideRow(guide,"01","连接账号","支持二维码、账号密码、短信及 Cookie 登录"); guideRow(guide,"02","确认签到与入课","点击查看课堂以签到入课或使用课堂ID/扫码签到入课"); guideRow(guide,"03","AI答题","配置AI答题的API接口与Key，随后可在答题时使用AI辅助分析"); guideRow(guide,"04","保存课件","支持图片版 PPTX、图片 ZIP 和单页保存"); addAccountCard(guide);
         accountSection("关于应用"); LinearLayout about=compactCard(),aboutRow=row(); aboutRow.addView(text("作者 FirmPluvia",13,INK,true),new LinearLayout.LayoutParams(0,-2,1)); aboutRow.addView(accountAction("项目主页",() -> openWeb(PROJECT_URL)),lp(88,44)); about.addView(aboutRow); addAccountCard(about);
         TextView foot=text("雨课堂助手 "+BuildConfig.VERSION_NAME,10,MUTED,false); foot.setGravity(Gravity.CENTER); body.addView(foot);
     }
+    private static final boolean TASK_DEMO=false;
+
+    private void openTaskSettings() {
+        YktTasks.Settings settings=new YktTasks.Settings(this);
+        Sheet sheet=createSheet("定时签到",TASK_DEMO?"离线演示。连接和任务均在本机模拟":"连接你部署的 ykt-tasks 服务器");
+        android.widget.EditText address=loginField("服务器 HTTPS 地址",false);
+        String previousAddress=TASK_DEMO?prefs.getString("demo_task_server","https://tasks.example.invalid"):settings.address();
+        address.setText(previousAddress);
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        sheet.panel.addView(address);
+        gap(sheet.panel,8);
+        android.widget.EditText token=loginField("访问令牌",true);
+        token.setSaveEnabled(false);
+        String tokenHint=TASK_DEMO?"访问令牌（演示可留空）":"访问令牌";
+        Runnable updateHint=()->token.setHint(!TASK_DEMO&&settings.hasTokenFor(address.getText().toString())
+            ?"已保存访问令牌，留空继续使用":tokenHint);
+        updateHint.run();
+        address.addTextChangedListener(new android.text.TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence value,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence value,int start,int before,int count){updateHint.run();}
+            @Override public void afterTextChanged(android.text.Editable value){}
+        });
+        sheet.panel.addView(token);
+        gap(sheet.panel,10);
+        TextView status=text("",12,MUTED,false);
+        sheet.panel.addView(status);
+        Button connect=button("连接服务器",true,()->{});
+        connect.setOnClickListener(v->{
+            String endpoint=address.getText().toString(),secret=token.getText().toString().trim();
+            taskBusy(sheet,connect,true);
+            address.setEnabled(false);
+            token.setEnabled(false);
+            status.setText("正在验证服务器…");
+            work(()->{
+                YktTasks configured=TASK_DEMO?new YktTasks(endpoint,secret.isEmpty()?"offline-demo-token-0000000000000":secret)
+                    :settings.client(endpoint,secret);
+                YktTasks client=TASK_DEMO?YktTasks.offline(demoTasks):configured;
+                JSONObject config=client.config();
+                JSONArray items=client.list();
+                if(TASK_DEMO)prefs.edit().putString("demo_task_server",configured.label()).apply();
+                else settings.save(configured);
+                return new Object[]{client,config,items};
+            },result->{
+                if(!sheet.dialog.isShowing())return;
+                token.setText("");
+                sheet.dialog.dismiss();
+                showTasks((YktTasks)result[0],(JSONObject)result[1],(JSONArray)result[2]);
+            },failure->{
+                if(sheet.dialog.isShowing()){
+                    taskBusy(sheet,connect,false);
+                    address.setEnabled(true);
+                    token.setEnabled(true);
+                    status.setText(error(failure));
+                }
+            });
+        });
+        sheet.dialog.setOnDismissListener(d->token.setText(""));
+        sheet.panel.addView(connect);
+        showSheet(sheet);
+    }
+
+    private void loadTasks(YktTasks client) {
+        work(()->new Object[]{client.config(),client.list()},
+            result->showTasks(client,(JSONObject)result[0],(JSONArray)result[1]));
+    }
+
+    private void showTasks(YktTasks client,JSONObject config,JSONArray items) {
+        Sheet sheet=createSheet("定时签到任务",client.label()+" · 北京时间");
+        sheet.panel.addView(button("新建定时签到",true,()->{
+            if(user==null){toast("请先登录雨课堂");return;}
+            sheet.dialog.dismiss();
+            chooseTaskAccounts(client,config);
+        }));
+        gap(sheet.panel,8);
+        sheet.panel.addView(button("刷新任务",false,()->{sheet.dialog.dismiss();loadTasks(client);}));
+        if(items.length()==0){
+            gap(sheet.panel,10);
+            sheet.panel.addView(text("暂无定时签到任务",13,MUTED,false));
+        }
+        for(int i=0;i<items.length();i++){
+            JSONObject task=items.optJSONObject(i);
+            if(task==null)continue;
+            LinearLayout card=compactCard();
+            card.addView(text(task.optString("name","定时签到"),14,INK,true));
+            gap(card,6);
+            String status="paused".equals(task.optString("status"))?"凭证失效 · 已暂停":"等待执行";
+            JSONArray nodes=task.optJSONArray("nodes");
+            card.addView(text(status+" · "+task.optInt("accountCount")+" 个账号 · "+(nodes==null?0:nodes.length())+" 个时段",12,MUTED,false));
+            gap(card,8);
+            card.addView(button("查看任务",false,()->{sheet.dialog.dismiss();showTaskDetail(client,config,task);}));
+            gap(sheet.panel,10);
+            sheet.panel.addView(card);
+        }
+        showSheet(sheet);
+    }
+
+    private void showTaskDetail(YktTasks client,JSONObject config,JSONObject task) {
+        Sheet sheet=createSheet(task.optString("name","定时签到"),client.label()+" · 北京时间");
+        JSONArray nodes=task.optJSONArray("nodes"), results=task.optJSONArray("results");
+        if(nodes!=null)for(int i=0;i<nodes.length();i++){
+            JSONObject node=nodes.optJSONObject(i);
+            if(node==null)continue;
+            int day=node.optInt("weekday");
+            JSONArray courses=node.optJSONArray("courseIds");
+            if(day>=1&&day<=7&&courses!=null){
+                sheet.panel.addView(text(TASK_DAYS[day-1]+" "+node.optString("time")+" · "+courses.length()+" 门课",13,INK,false));
+                gap(sheet.panel,6);
+            }
+        }
+        if(results!=null)for(int i=results.length()-1;i>=0;i--){
+            JSONObject result=results.optJSONObject(i);
+            if(result==null)continue;
+            String state;
+            switch(result.optString("state")){
+                case "submitted":state="已提交";break;
+                case "pending_confirmation":state="提交结果待确认";break;
+                case "authorization_required":state="凭证已失效";break;
+                case "rejected":state="雨课堂拒绝签到";break;
+                default:state="雨课堂请求失败";
+            }
+            sheet.panel.addView(text(time(result.optLong("at"))+" · "+state,12,MUTED,false));
+            gap(sheet.panel,4);
+        }
+        if(!TASK_DEMO&&user!=null&&task.optJSONArray("accountKeys")!=null){
+            sheet.panel.addView(button("更新账号凭证",false,()->{
+                sheet.dialog.dismiss();
+                refreshTaskCredentials(client,config,task);
+            }));
+            gap(sheet.panel,8);
+        }
+        sheet.panel.addView(button("取消任务",false,()->{
+            Sheet confirmation=createSheet("取消定时签到",task.optString("name","定时签到"));
+            Button confirm=button("确认取消任务",true,()->{});
+            confirm.setOnClickListener(v->{
+                taskBusy(confirmation,confirm,true);
+                work(()->{client.cancel(task.optString("id"));return true;},ignored->{
+                    confirmation.dialog.dismiss();sheet.dialog.dismiss();loadTasks(client);
+                },failure->{taskBusy(confirmation,confirm,false);toast(error(failure));});
+            });
+            confirmation.panel.addView(confirm);
+            showSheet(confirmation);
+        }));
+        gap(sheet.panel,8);
+        sheet.panel.addView(button("返回任务列表",true,()->{sheet.dialog.dismiss();loadTasks(client);}));
+        showSheet(sheet);
+    }
+
+    private void refreshTaskCredentials(YktTasks client,JSONObject config,JSONObject task) {
+        JSONArray keys=task.optJSONArray("accountKeys");
+        if(keys==null||keys.length()==0)return;
+        List<AccountStore.Account> current=accounts.list(),selected=new ArrayList<>();
+        for(int i=0;i<keys.length();i++){
+            String key=keys.optString(i);
+            for(AccountStore.Account account:current)
+                if(key.equals(account.service+":"+account.uid)){selected.add(account);break;}
+        }
+        if(selected.size()!=keys.length()){
+            toast("请先在账号管理中重新登录任务使用的全部账号");
+            loadTasks(client);
+            return;
+        }
+        Sheet sheet=createSheet("更新账号凭证","将所列雨课堂账号的最新 Cookie 发送至 "+client.label());
+        for(AccountStore.Account account:selected){
+            sheet.panel.addView(text(taskAccountLabel(account),13,INK,false));
+            gap(sheet.panel,6);
+        }
+        Button confirm=button("确认更新",true,()->{});
+        confirm.setOnClickListener(v->submitTask(sheet,confirm,null,client,task,selected));
+        sheet.panel.addView(confirm);
+        showSheet(sheet);
+    }
+
+    private static final String[] TASK_DAYS={"周一","周二","周三","周四","周五","周六","周日"};
+    private final java.util.Map<String,JSONObject> demoTasks=new java.util.LinkedHashMap<>();
+
+    private static String taskAccountLabel(AccountStore.Account account){
+        return account.name+" · "+RainApi.SERVICES[account.service];
+    }
+
+    private CheckBox taskChoice(String label,boolean checked){
+        CheckBox choice=new CheckBox(this);
+        choice.setText(label);
+        choice.setTextColor(INK);
+        choice.setButtonTintList(ColorStateList.valueOf(GREEN));
+        choice.setMinHeight(dp(44));
+        choice.setChecked(checked);
+        return choice;
+    }
+
+    private void chooseTaskAccounts(YktTasks client,JSONObject config) {
+        SyncSettings sync=syncSettings();
+        AccountStore.Account current=sync==null?null:accounts.get(sync.active);
+        if(current==null){toast("请先登录雨课堂");return;}
+        Sheet sheet=createSheet("同步请求","");
+        LinearLayout accountCard=compactCard();
+        accountCard.addView(text(taskAccountLabel(current),13,INK,true));
+        sheet.panel.addView(accountCard);
+        SyncControls controls=sync.eligible().isEmpty()?null:new SyncControls(this,sync,SyncSettings.CHECKIN,null);
+        if(controls!=null){
+            gap(sheet.panel,8);
+            sheet.panel.addView(controls);
+        }
+        gap(sheet.panel,10);
+        Button next=button("继续设置签到",true,()->{});
+        next.setOnClickListener(v->{
+            List<AccountStore.Account> selected=new ArrayList<>();
+            selected.add(current);
+            if(sync.enabled(SyncSettings.CHECKIN))selected.addAll(sync.selected(SyncSettings.CHECKIN));
+            int max=config.optJSONObject("limits").optInt("accountsPerTask");
+            if(selected.isEmpty()||selected.size()>max){toast("请选择 1～"+max+" 个账号");return;}
+            taskBusy(sheet,next,true);
+            if(controls!=null)controls.setEnabled(false);
+            work(()->{
+                java.util.Map<String,String> courses=new java.util.LinkedHashMap<>();
+                for(AccountStore.Account account:selected){
+                    try(RainApi api=createSavedAccountClient(account)){
+                        JSONArray data=TASK_DEMO?api.courses().getJSONArray("courses"):api.learningCourses();
+                        for(int i=0;i<data.length();i++){
+                            JSONObject course=data.optJSONObject(i);
+                            if(course==null)continue;
+                            String id=course.optString("course_id");
+                            if(TASK_DEMO||id.matches("[0-9]{1,30}"))courses.putIfAbsent(id,course.optString("course_name","课程 "+id));
+                        }
+                    }
+                }
+                return courses;
+            },courses->{
+                if(!sheet.dialog.isShowing())return;
+                taskBusy(sheet,next,false);
+                if(controls!=null)controls.setEnabled(true);
+                if(courses.isEmpty()){toast("所选账号没有可用课程");return;}
+                sheet.dialog.dismiss();
+                showTaskEditor(client,config,selected,courses);
+            },failure->{
+                if(sheet.dialog.isShowing()){
+                    taskBusy(sheet,next,false);
+                    if(controls!=null)controls.setEnabled(true);
+                    toast("无法读取所选账号的课程，请重新登录后再试");
+                }
+            });
+        });
+        sheet.panel.addView(next);
+        showSheet(sheet);
+    }
+
+    private void taskBusy(Sheet sheet,Button action,boolean busy){
+        action.setEnabled(!busy);
+        sheet.close.setEnabled(!busy);
+        sheet.dialog.setCancelable(!busy);
+    }
+
+    private android.widget.EditText taskField(LinearLayout parent,String label,String value,int type){
+        gap(parent,8);
+        if(!label.isEmpty())parent.addView(text(label,12,MUTED,false));
+        android.widget.EditText input=loginField(label,false);
+        input.setInputType(type);
+        input.setText(value);
+        parent.addView(input);
+        return input;
+    }
+
+    private final class TaskNode {
+        int weekday=1;
+        String time="";
+        final java.util.Set<String> courses=new java.util.LinkedHashSet<>();
+        TaskNode(LinearLayout panel){
+            Button day=button(TASK_DAYS[0],false,()->{});
+            day.setContentDescription("选择星期："+TASK_DAYS[0]);
+            day.setOnClickListener(v->{
+                Sheet picker=createSheet("选择星期","",true);
+                for(int i=0;i<TASK_DAYS.length;i++){
+                    final int number=i+1;
+                    Button option=button(TASK_DAYS[i],number==weekday,()->{
+                        weekday=number;
+                        day.setText(TASK_DAYS[number-1]);
+                        day.setContentDescription("选择星期："+TASK_DAYS[number-1]);
+                        picker.dialog.dismiss();
+                    });
+                    option.setSelected(number==weekday);
+                    picker.panel.addView(option);
+                    if(i<TASK_DAYS.length-1)gap(picker.panel,6);
+                }
+                showSheet(picker);
+            });
+            panel.addView(day);
+            gap(panel,8);
+            Button timeButton=button("选择时间",false,()->{});
+            timeButton.setContentDescription("选择北京时间");
+            timeButton.setOnClickListener(v->{
+                Sheet picker=createSheet("选择时间","北京时间",true);
+                android.widget.TimePicker clock=new android.widget.TimePicker(MainActivity.this);
+                clock.setIs24HourView(true);
+                java.time.LocalTime selected=time.isEmpty()?java.time.LocalTime.of(8,0):java.time.LocalTime.parse(time);
+                clock.setHour(selected.getHour());
+                clock.setMinute(selected.getMinute());
+                picker.panel.addView(clock,lp(-1,-2));
+                gap(picker.panel,8);
+                picker.panel.addView(button("使用所选时间",true,()->{
+                    clock.clearFocus();
+                    time=String.format(java.util.Locale.ROOT,"%02d:%02d",clock.getHour(),clock.getMinute());
+                    timeButton.setText(time);
+                    timeButton.setContentDescription("选择北京时间："+time);
+                    picker.dialog.dismiss();
+                }));
+                showSheet(picker);
+            });
+            panel.addView(timeButton);
+        }
+    }
+
+    private void showTaskEditor(YktTasks client,JSONObject config,List<AccountStore.Account> selected,java.util.Map<String,String> courses){
+        JSONObject limits=config.optJSONObject("limits");
+        int nodeLimit=limits.optInt("nodes"),courseLimit=limits.optInt("coursesPerNode");
+        Sheet sheet=createSheet("新建定时签到","",true);
+        for(AccountStore.Account account:selected)sheet.panel.addView(text(taskAccountLabel(account),13,INK,false));
+        android.widget.EditText name=taskField(sheet.panel,"","定时签到",android.text.InputType.TYPE_CLASS_TEXT);
+        name.setContentDescription("任务名称");
+        LinearLayout nodes=column();
+        gap(sheet.panel,10);
+        sheet.panel.addView(nodes);
+        List<TaskNode> entries=new ArrayList<>();
+        Button add=button("添加时段",false,()->{});
+        add.setOnClickListener(v->{if(entries.size()<nodeLimit)addTaskNode(nodes,entries,courses,courseLimit,nodeLimit,add);});
+        addTaskNode(nodes,entries,courses,courseLimit,nodeLimit,add);
+        sheet.panel.addView(add);
+        gap(sheet.panel,16);
+        sheet.panel.addView(text("轮询设置",15,INK,true));
+        LinearLayout timing=row(),window=row();
+        timing.setGravity(Gravity.TOP);
+        window.setGravity(Gravity.TOP);
+        sheet.panel.addView(timing,lp(-1,-2));
+        sheet.panel.addView(window,lp(-1,-2));
+        android.widget.EditText interval=taskPollField(timing,"轮询间隔（秒）","30");
+        android.widget.EditText wait=taskPollField(timing,"发现后等待（秒）","0");
+        android.widget.EditText before=taskPollField(window,"提前开启（分钟）","5");
+        android.widget.EditText after=taskPollField(window,"延后结束（分钟）","5");
+        gap(sheet.panel,8);
+        TextView status=text("",12,ATTENDANCE_WARNING,false);
+        sheet.panel.addView(status);
+        sheet.panel.addView(text(TASK_DEMO?"任务使用离线模拟数据":
+            "点击创建会将上方所选账号的雨课堂 Cookie 发送至 "+client.label(),12,MUTED,false));
+        gap(sheet.panel,8);
+        Button save=button("创建定时签到",true,()->{});
+        String[] previous={null,null};
+        save.setOnClickListener(v->{
+            try{
+                String title=name.getText().toString().trim();
+                if(title.isEmpty()||title.length()>80)throw new IllegalArgumentException("任务名称须为 1～80 字符");
+                int seconds=taskNumber(interval,limits.optInt("maxIntervalSeconds"),"轮询间隔");
+                if(seconds==0)throw new IllegalArgumentException("轮询间隔至少为 1 秒");
+                JSONObject poll=RainApi.object("intervalSeconds",seconds,
+                    "waitSeconds",taskNumber(wait,limits.optInt("maxWaitSeconds"),"等待秒数"),
+                    "beforeMinutes",taskNumber(before,limits.optInt("minutesBeforeOrAfter"),"提前分钟数"),
+                    "afterMinutes",taskNumber(after,limits.optInt("minutesBeforeOrAfter"),"延后分钟数"));
+                JSONArray schedule=new JSONArray();
+                java.util.Set<String> timeSlots=new java.util.HashSet<>();
+                for(TaskNode node:entries){
+                    int weekday=node.weekday;
+                    String time=node.time;
+                    if(time.isEmpty()||node.courses.isEmpty())
+                        throw new IllegalArgumentException("每个时段须选择时间和课程");
+                    if(!timeSlots.add(weekday+":"+time))throw new IllegalArgumentException("相同星期和时间请合并");
+                    schedule.put(RainApi.object("weekday",weekday,"time",time,"courseIds",new JSONArray(node.courses)));
+                }
+                JSONObject task=RainApi.object("name",title,"nodes",schedule,"poll",poll);
+                String signature=task.toString();
+                if(!signature.equals(previous[0])){previous[0]=signature;previous[1]=java.util.UUID.randomUUID().toString();}
+                task.put("id",previous[1]);
+                submitTask(sheet,save,status,client,task,selected);
+            }catch(IllegalArgumentException failure){status.setText(failure.getMessage());}
+            catch(Exception failure){status.setText("无法读取定时签到设置");}
+        });
+        sheet.panel.addView(save);
+        showSheet(sheet);
+    }
+
+    private android.widget.EditText taskPollField(LinearLayout row,String label,String value){
+        LinearLayout field=column();
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);
+        if(row.getChildCount()>0)params.leftMargin=dp(10);
+        row.addView(field,params);
+        return taskField(field,label,value,android.text.InputType.TYPE_CLASS_NUMBER);
+    }
+
+    private static int taskNumber(android.widget.EditText field,int max,String label){
+        try{
+            int value=Integer.parseInt(field.getText().toString().trim());
+            if(value>=0&&value<=max)return value;
+        }catch(NumberFormatException ignored){}
+        throw new IllegalArgumentException(label+"须为 0～"+max+" 的整数");
+    }
+
+    private void addTaskNode(LinearLayout list,List<TaskNode> entries,java.util.Map<String,String> courses,int courseLimit,int nodeLimit,Button add){
+        LinearLayout card=compactCard();
+        TaskNode node=new TaskNode(card);
+        entries.add(node);
+        gap(card,8);
+        Button select=button("选择课程",false,()->{});
+        select.setOnClickListener(v->{
+            Sheet picker=createSheet("选择课程","每个时段最多 "+courseLimit+" 门课");
+            java.util.Set<String> choices=new java.util.LinkedHashSet<>(node.courses);
+            courses.forEach((id,label)->{
+                CheckBox option=taskChoice(label,choices.contains(id));
+                option.setOnCheckedChangeListener((view,checked)->{
+                    if(!checked)choices.remove(id);
+                    else if(choices.size()>=courseLimit){option.setChecked(false);toast("已达到每个时段的课程上限");}
+                    else choices.add(id);
+                });
+                picker.panel.addView(option);
+            });
+            gap(picker.panel,10);
+            picker.panel.addView(button("使用所选课程",true,()->{
+                node.courses.clear();
+                node.courses.addAll(choices);
+                select.setText(choices.isEmpty()?"选择课程":"已选 "+choices.size()+" 门课程");
+                picker.dialog.dismiss();
+            }));
+            showSheet(picker);
+        });
+        card.addView(select);
+        gap(card,8);
+        card.addView(button("移除时段",false,()->{
+            if(entries.size()==1){toast("请保留至少一个时段");return;}
+            entries.remove(node);list.removeView(card);add.setEnabled(true);
+        }));
+        LinearLayout.LayoutParams margin=lp(-1,-2);
+        margin.bottomMargin=dp(10);
+        list.addView(card,margin);
+        add.setEnabled(entries.size()<nodeLimit);
+    }
+
+    private void submitTask(Sheet sheet,Button save,TextView status,YktTasks client,JSONObject task,List<AccountStore.Account> selected){
+        taskBusy(sheet,save,true);
+        if(status!=null)status.setText("正在保存任务…");
+        int epoch=accountEpoch;
+        work(()->{
+            JSONArray credentials=new JSONArray();
+            for(AccountStore.Account account:selected){
+                String cookie="";
+                if(!TASK_DEMO)try(RainApi source=createSavedAccountClient(account)){cookie=source.loginCookieHeader();}
+                credentials.put(RainApi.object("service",account.service,"userId",account.uid,"cookie",cookie));
+            }
+            if(epoch!=accountEpoch)throw new java.io.IOException("账号已切换，请重新选择");
+            client.save(RainApi.object("id",task.getString("id"),"name",task.getString("name"),"nodes",task.getJSONArray("nodes"),
+                "poll",task.getJSONObject("poll"),"accounts",credentials));
+            return true;
+        },ignored->{if(sheet.dialog.isShowing()){sheet.dialog.dismiss();loadTasks(client);}},failure->{
+            if(sheet.dialog.isShowing()){
+                taskBusy(sheet,save,false);
+                if(status==null)toast(error(failure));else status.setText(error(failure));
+            }
+        });
+    }
+
     private SyncSettings syncSettings(){if(user==null)return null;int service=prefs.getInt("service",0);return new SyncSettings(this,accounts,service,AccountStore.key(service,user.optString("user_id")));}
     private void openSyncSettings(){
         SyncSettings sync=syncSettings();if(sync==null||!sync.available())return;Sheet sheet=createSheet("同步请求设置","仅同步同服务器的其他账号");SyncControls checkin=new SyncControls(this,sync,SyncSettings.CHECKIN,null),answer=new SyncControls(this,sync,SyncSettings.ANSWER,null);sheet.panel.addView(checkin);gap(sheet.panel,8);sheet.panel.addView(answer);gap(sheet.panel,12);CheckBox subjective=new CheckBox(this);subjective.setText("主观题分别编辑答案");subjective.setTextColor(INK);subjective.setTextSize(13);subjective.setButtonTintList(ColorStateList.valueOf(GREEN));subjective.setChecked(sync.independentSubjective());subjective.setMinHeight(dp(44));subjective.setOnCheckedChangeListener((v,value)->{sync.independentSubjective(value);});sheet.panel.addView(subjective);gap(sheet.panel,8);CheckBox feedback=new CheckBox(this);feedback.setText("同步签到与答题结果使用卡片提示");feedback.setTextSize(13);feedback.setTextColor(INK);feedback.setMinHeight(dp(44));feedback.setButtonTintList(ColorStateList.valueOf(GREEN));feedback.setTag("sync-result-cards");feedback.setChecked(sync.resultCards());feedback.setOnCheckedChangeListener((v,value)->sync.resultCards(value));sheet.panel.addView(feedback);sheet.dialog.setOnDismissListener(d->{if(tab==2&&!isDestroyed())render();});showSheet(sheet);
@@ -1130,8 +1825,17 @@ public class MainActivity extends Activity {
         ImageButton close=CardDialog.closeButton(this,dialog,title); LinearLayout.LayoutParams params=lp(44,44); params.leftMargin=dp(10); header.addView(close,params); panel.addView(header,lp(-1,-2)); return close;
     }
     private Sheet createSheet(String title,String description) {
-        Dialog dialog=new CardDialog(this,460); LinearLayout panel=column(); panel.setPadding(dp(22),dp(18),dp(22),dp(22)); panel.setBackground(bg(BG,26,0));
-        ImageButton close=cardHeader(panel,title,dialog,22); gap(panel,8); panel.addView(text(description,12,MUTED,false)); gap(panel,20); return new Sheet(dialog,panel,close);
+        return createSheet(title,description,false);
+    }
+    private Sheet createSheet(String title,String description,boolean centered) {
+        Dialog dialog=new CardDialog(this,460,centered); LinearLayout panel=column(); panel.setPadding(dp(22),dp(18),dp(22),dp(22)); panel.setBackground(bg(BG,26,0));
+        ImageButton close=cardHeader(panel,title,dialog,22);
+        gap(panel,8);
+        if(!description.isEmpty()){
+            panel.addView(text(description,12,MUTED,false));
+            gap(panel,20);
+        }
+        return new Sheet(dialog,panel,close);
     }
     private void showSheet(Sheet sheet) {
         dialogs.removeIf(d -> !d.isShowing()); dialogs.add(sheet.dialog);
@@ -1556,6 +2260,24 @@ public class MainActivity extends Activity {
             if(kind==0) { for(int y=3;y<=14;y+=11) for(int x=3;x<=14;x+=11) { rect.set(x,y,x+7,y+7); canvas.drawRoundRect(rect,1.5f,1.5f,paint); } }
             else if(kind==1) { canvas.drawLine(5,6,5,18,paint); for(int y=5;y<=19;y+=7) { canvas.drawCircle(5,y,1.8f,paint); canvas.drawLine(11,y,20,y,paint); } }
             else if(kind==2) { canvas.drawCircle(12,8,3.5f,paint); rect.set(5,13,19,26); canvas.drawArc(rect,185,170,false,paint); }
+            else if(kind==ATTENDANCE_CHECK||kind==ATTENDANCE_CROSS||kind==ATTENDANCE_PENDING) {
+                canvas.drawCircle(12,12,9,paint);
+                if(kind==ATTENDANCE_CHECK){
+                    canvas.drawLine(8,12,10.7f,14.7f,paint);
+                    canvas.drawLine(10.7f,14.7f,16,9.4f,paint);
+                }else if(kind==ATTENDANCE_CROSS){
+                    canvas.drawLine(9,9,15,15,paint);
+                    canvas.drawLine(15,9,9,15,paint);
+                }else{
+                    android.graphics.Path question=new android.graphics.Path();
+                    question.moveTo(9.5f,9);
+                    question.cubicTo(9.8f,6.4f,15.2f,6.4f,14.7f,10);
+                    question.cubicTo(14.4f,11.4f,12,11.6f,12,13.6f);
+                    canvas.drawPath(question,paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(12,16.5f,0.9f,paint);
+                }
+            }
             else if(kind==5||kind==6) { canvas.drawCircle(12,12,8,paint); if(kind==5) { paint.setStyle(Paint.Style.FILL); canvas.drawCircle(12,12,4,paint); } }
             else { for(int i=0;i<8;i++) { canvas.save(); canvas.rotate(i*45,12,12); canvas.drawLine(12,3,12,9,paint); canvas.restore(); } canvas.drawCircle(12,12,2,paint); }
             canvas.restore();
