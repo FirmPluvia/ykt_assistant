@@ -65,7 +65,7 @@ jobs:
 
       - name: Test and build the release APK
         working-directory: android
-        run: chmod +x gradlew && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+        run: chmod +x gradlew && ./gradlew --no-daemon -PassistantApplicationId=starx.ykt.assistant :app:testDebugUnitTest :app:assembleRelease :app:lintRelease
 
       - name: Sign, verify and package the release APK
         env:
@@ -99,6 +99,10 @@ jobs:
           version_code="$("$aapt" dump badging dist/ykt.apk | sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p")"
           version_name="$("$aapt" dump badging dist/ykt.apk | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")"
           echo "package=$package versionCode=$version_code versionName=$version_name"
+          if [ "$package" != "starx.ykt.assistant" ]; then
+            echo "::error::APK package $package is not starx.ykt.assistant."
+            exit 1
+          fi
           if [ "v$version_name" != "$RELEASE_TAG" ]; then
             echo "::error::Release tag $RELEASE_TAG does not match APK versionName $version_name."
             exit 1
