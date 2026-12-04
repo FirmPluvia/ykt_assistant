@@ -15,4 +15,4 @@
 
 * [本机构建说明](android/README.md)
 * [本地数据说明](docs/local-storage.md) · [更新检测说明](docs/update-check.md)
-* [发布页](https://github.com/FirmPluvia/ykt_assistant/releases) · [安装包下载](https://share.feijipan.com/s/W6zjhil0)
+* [发布页](https://github.com/FirmPluvia/ykt_assistant/releases) · [安装包下载](https://iwx.mail.qq.com/s?k=ghfjbWswYg8NFoEobt)
