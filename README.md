@@ -13,6 +13,6 @@
 
 ## 构建、发布与相关文档
 
-* [本机构建说明](android/README.md) · [更新记录](CHANGELOG.md) · [交接文档](docs/HANDOFF.md)
+* [本机构建说明](android/README.md)
 * [本地数据说明](docs/local-storage.md) · [更新检测说明](docs/update-check.md)
 * [发布页](https://github.com/FirmPluvia/ykt_assistant/releases) · [安装包下载](https://share.feijipan.com/s/W6zjhil0)
