@@ -61,7 +61,7 @@ public class RainApi implements AutoCloseable {
     private final Set<Call> pending=ConcurrentHashMap.newKeySet();
     private final OkHttpClient http,assets,locationHttp,uploadHttp;
     private volatile JSONObject user;
-    private volatile String lessonId,bearer,lessonToken,presentationId;
+    private volatile String lessonId,bearer,lessonToken,identityId,presentationId;
     private volatile int livePage=1;
     private volatile boolean closed;
     private volatile String storageError;
@@ -115,7 +115,8 @@ public class RainApi implements AutoCloseable {
             JSONObject saved=cache.read(host(),account.optString("user_id"),id);
             if(saved==null) { return false; }
             String httpToken=saved.getString("bearer"),wsToken=saved.getString("lessonToken"); if(httpToken.isEmpty()||wsToken.isEmpty()||rejectedLessons.contains(id+"|"+httpToken)) return false;
-            synchronized(this) { if(cancelled.getAsBoolean()||closed||user!=account) return false; disconnect(); synchronized(lifecycle) { if(cancelled.getAsBoolean()||closed||user!=account) return false; lessonId=id; bearer=httpToken; lessonToken=wsToken; presentationId=null; livePage=1; } }
+            String savedIdentity=saved.optString("identityId","");
+            synchronized(this) { if(cancelled.getAsBoolean()||closed||user!=account) return false; disconnect(); synchronized(lifecycle) { if(cancelled.getAsBoolean()||closed||user!=account) return false; lessonId=id; bearer=httpToken; lessonToken=wsToken; identityId=savedIdentity; presentationId=null; livePage=1; } }
             return true;
         } catch(Exception e) { return false; }
     }
@@ -124,7 +125,7 @@ public class RainApi implements AutoCloseable {
         if(cache==null||account==null||account.optString("user_id").isEmpty()) return;
         try {
             String id; JSONObject data;
-            synchronized(lifecycle) { if(closed||lessonId==null) return; id=lessonId; data=object("bearer",bearer,"lessonToken",lessonToken); }
+            synchronized(lifecycle) { if(closed||lessonId==null) return; id=lessonId; data=object("bearer",bearer,"lessonToken",lessonToken,"identityId",identityId==null?"":identityId); }
             cache.write(host(),account.optString("user_id"),id,data); 
         } catch(Exception e) { storageError="课堂凭证未能保存，下次需重新入课"; }
     }
@@ -132,7 +133,7 @@ public class RainApi implements AutoCloseable {
         if(expectedId!=null&&expectedBearer!=null) rejectedLessons.add(expectedId+"|"+expectedBearer);
         synchronized(this) {
             synchronized(lifecycle) {
-                if(java.util.Objects.equals(expectedId,lessonId)&&java.util.Objects.equals(expectedBearer,bearer)) { lessonId=null; bearer=null; lessonToken=null; presentationId=null; disconnect(); }
+                if(java.util.Objects.equals(expectedId,lessonId)&&java.util.Objects.equals(expectedBearer,bearer)) { lessonId=null; bearer=null; lessonToken=null; identityId=null; presentationId=null; disconnect(); }
             }
         }
         
@@ -150,8 +151,9 @@ public class RainApi implements AutoCloseable {
     }
     private Request.Builder headers(HttpUrl url,boolean classroom) throws Exception {
         Request.Builder r=new Request.Builder().url(url).header("User-Agent",userAgent).header("brand",deviceBrand)
-            .header("buildnumber","1610").header("xtua","client=app&tag=1.3.3&platform=Android")
-            .header("systemversion",deviceVersion).header("isphysicaldevice","true").header("xtbz","ykt").header("x-client","app").header("Accept","application/json");
+            .header("buildnumber","2000").header("version","1.3.7").header("xtua","client=app&tag=1.3.7&platform=Android")
+            .header("systemversion",deviceVersion).header("isphysicaldevice","true").header("x-app-flow","v3")
+            .header("xtbz","ykt").header("x-client","app").header("Accept","application/json");
         for(Cookie c:jar.loadForRequest(url)) {
             if(c.name().equals("csrftoken")) r.header("x-csrftoken",c.value());
             if(c.name().equals("sessionid")) r.header("sessionid",c.value());
@@ -195,11 +197,19 @@ public class RainApi implements AutoCloseable {
             JSONObject data;
             try { data=new JSONObject(raw); } catch(Exception e) { throw new Failure("雨课堂返回的数据格式无法解析",502); }
             int code=data.optInt("code",0); if(code!=0) {
-                String message=code==50001?"扫码等待超时，请刷新二维码":code==50070?"此课堂需要动态二维码，请返回首页使用扫码入课":code==51203?"签到二维码已过期，请取得新的二维码":data.optString("msg","雨课堂业务错误 "+code);
+                String rawMsg=data.optString("msg","雨课堂业务错误 "+code);
+                String message=code==50001?"扫码等待超时，请刷新二维码":code==50070||"DYNAMIC_QR_CHECK_IN_REFUSED".equals(rawMsg)?"此课堂需要动态二维码，请返回首页使用扫码入课":code==51203?"签到二维码已过期，请取得新的二维码":rawMsg;
                 throw new Failure(message,code);
             }
             if(closed) throw new Failure("登录会话已退出，请重新扫码",401);
-            return new Result(data,response.header("set-auth"));
+            String nextAuth=response.header("set-auth");
+            if(nextAuth!=null&&!nextAuth.trim().isEmpty()) {
+                String normalized=nextAuth.trim().replaceFirst("(?i)^Bearer\\s+","");
+                if(!normalized.isEmpty()) synchronized(lifecycle) {
+                    if(!closed&&requestedLesson!=null&&requestedLesson.equals(lessonId)&&java.util.Objects.equals(requestedBearer,bearer)) bearer=normalized;
+                }
+            }
+            return new Result(data,nextAuth);
         } catch(java.net.SocketTimeoutException e) { throw new Failure("连接雨课堂超时，请重试",504); }
         catch(java.io.IOException e) { throw e; }
         finally { pending.remove(call); }
@@ -301,20 +311,33 @@ public class RainApi implements AutoCloseable {
         }
         return data;
     }
-    String resolveLessonQr(LessonQr.Payload payload) throws Exception {
-        if(payload.lessonId!=null) return payload.lessonId;
+    static final class QrScanResult {
+        final String lessonId,type,url;
+        QrScanResult(String lessonId,String type,String url) { this.lessonId=lessonId; this.type=type; this.url=url; }
+        boolean isDynamicCheckin() { return "dynamic_checkin".equals(type); }
+    }
+    QrScanResult scanLessonQr(LessonQr.Payload payload) throws Exception {
+        if(payload.lessonId!=null) return new QrScanResult(payload.lessonId,"",null);
         JSONObject data=call("/api/v3/app/scan",object("url",payload.url),false).json.optJSONObject("data");
-        String id=data==null?"":data.optString("value",""); if(!LessonQr.validId(id)) throw new Failure("二维码解析未返回有效课堂 ID，请重新扫码",502); return id;
+        String id=data==null?"":data.optString("value",""),type=data==null?"":data.optString("type","");
+        if(!LessonQr.validId(id)) throw new Failure("二维码解析未返回有效课堂 ID，请重新扫码",502);
+        return new QrScanResult(id,type,payload.url);
+    }
+    String resolveLessonQr(LessonQr.Payload payload) throws Exception { return scanLessonQr(payload).lessonId; }
+    void verifyDynamicQr(String qrContent) throws Exception {
+        require(qrContent,"动态二维码内容");
+        call("/api/v3/app/qr-code/verify",object("qrContent",qrContent,"qrTime",System.currentTimeMillis()),false);
     }
     public void checkin(String id) throws Exception {
         require(id,"课堂 ID");
         Result result=call("/api/v3/lesson/checkin",object("source",21,"lessonId",id,"joinIfNotIn",true),false);
-        String token=result.json.getJSONObject("data").optString("lessonToken");
+        JSONObject checkinData=result.json.getJSONObject("data");
+        String token=checkinData.optString("lessonToken"),identity=checkinData.optString("identityId","");
         if(result.auth==null||result.auth.isEmpty()||token.isEmpty()) throw new Failure("签到未返回完整课堂凭证，请重试",502);
         synchronized(this) { disconnect();
             synchronized(lifecycle) {
                 if(closed) throw new Failure("会话已关闭",401);
-                lessonId=id; bearer=result.auth.replaceFirst("(?i)^Bearer\\s+",""); lessonToken=token; presentationId=null; livePage=1;
+                lessonId=id; bearer=result.auth.replaceFirst("(?i)^Bearer\\s+",""); lessonToken=token; identityId=identity; presentationId=null; livePage=1;
             }
         }
         rejectedLessons.removeIf(key -> key.startsWith(id+"|")); saveLesson();
@@ -436,7 +459,7 @@ public class RainApi implements AutoCloseable {
     }
     public synchronized void connect(Events events) throws Exception {
         if(lessonId==null||lessonToken==null||user==null) throw new Failure("请先签到进入课堂",409);
-        disconnect(); final int epoch=socketEpoch; final String id=lessonId,token=lessonToken,httpToken=bearer,uid=user.optString("user_id");
+        disconnect(); final int epoch=socketEpoch; final String id=lessonId,token=lessonToken,httpToken=bearer,wsUid=(identityId!=null&&!identityId.isEmpty())?identityId:user.optString("user_id");
         Request request=headers(base.resolve("/wsapp/"),false).build();
         socketConnecting=true;
         try { socket=http.newWebSocket(request,new WebSocketListener() {
@@ -445,7 +468,7 @@ public class RainApi implements AutoCloseable {
                 if(!active()) { ws.cancel(); return; }
                 socketConnected=true; socketConnecting=false;
                 
-                try { ws.send(object("op","hello","userid",uid,"role","student","auth",token,"lessonid",id).toString()); events.receive(object("op","connection","state","connected")); } catch(Exception ignored) {}
+                try { ws.send(object("op","hello","userid",wsUid,"role","student","auth",token,"lessonid",id,"version",5).toString()); events.receive(object("op","connection","state","connected")); } catch(Exception ignored) {}
             }
             @Override public void onMessage(WebSocket ws,String text) {
                 if(!active()) return;
@@ -528,7 +551,7 @@ public class RainApi implements AutoCloseable {
         synchronized(lifecycle) { closed=true; }
         for(Call call:pending) call.cancel();
         http.dispatcher().cancelAll();
-        disconnect(); user=null; lessonId=null; bearer=null; lessonToken=null; presentationId=null;
+        disconnect(); user=null; lessonId=null; bearer=null; lessonToken=null; identityId=null; presentationId=null;
         synchronized(jar) { jar.cookies.clear(); jar.revision++; }
     }
     @Override public void close() {

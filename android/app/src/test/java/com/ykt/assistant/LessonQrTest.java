@@ -9,7 +9,8 @@ public class LessonQrTest {
         for(String key:new String[]{"lessonId","lesson_id","lessonid"}) assertEquals(id,LessonQr.parse("https://www.yuketang.cn/lesson/view?"+key+"="+id,0).lessonId);
     }
     @Test public void dynamicQrAlwaysUsesServerValidationAndPreservesCompleteSignedUrl() {
-        String raw="https://changjiang.yuketang.cn/api/v3/lesson/check-in/dynamic-qr-code?lessonId=123&sig=a%2Fb%3D&time=1700000000"; LessonQr.Payload result=LessonQr.parse(raw,2); assertNull(result.lessonId); assertEquals(raw,result.url);
+        String raw="https://changjiang.yuketang.cn/api/v3/lesson/check-in/dynamic-qr-code?lessonId=123&sig=a%2Fb%3D&time=1700000000"; LessonQr.Payload result=LessonQr.parse(raw,2); assertNull(result.lessonId); assertEquals(raw,result.url); assertTrue(result.isDynamicCheckin());
+        String v2="https://changjiang.yuketang.cn/api/v3/lesson/check-in/dynamic-qr-code?c=lkpTlGRtsh97EtiFLrF1M6eCWojuPwD1YRrZEKFeMRQ&t=1797214650549&s=7A0DBF344F202F70&v=2"; LessonQr.Payload r2=LessonQr.parse(v2,2); assertNull(r2.lessonId); assertEquals(v2,r2.url); assertTrue(r2.isDynamicCheckin());
     }
     @Test public void rejectsOtherHostsServersLoginCodesAndUnsafeSchemes() {
         for(String raw:new String[]{"https://evil.example/lesson?lessonId=123","http://www.yuketang.cn/lesson?lessonId=123","https://name:secret@www.yuketang.cn/lesson?lessonId=123","https://www.yuketang.cn:444/lesson?lessonId=123","https://pro.yuketang.cn/lesson?lessonId=123","https://www.yuketang.cn/login?lessonId=123","https://www.yuketang.cn/authorize?lessonId=123","javascript:alert(1)"}) reject(raw);

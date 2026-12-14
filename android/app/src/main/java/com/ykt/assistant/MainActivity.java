@@ -263,10 +263,19 @@ public class MainActivity extends Activity {
         try { payload=LessonQr.parse(data.getStringExtra(QrScanActivity.CONTENT),service); }
         catch(IllegalArgumentException e) { lessonScanFailure(e.getMessage()); return; }
         resolvingLessonScan=true;
-        work(() -> owner.resolveLessonQr(payload),id -> {
+        work(() -> {
+            RainApi.QrScanResult scan=owner.scanLessonQr(payload);
+            if(scan.isDynamicCheckin()) {
+                owner.verifyDynamicQr(scan.url);
+                if(!scan.lessonId.equals(owner.lesson())&&!owner.restoreLesson(scan.lessonId)) owner.checkin(scan.lessonId);
+            }
+            return scan;
+        },scan -> {
             resolvingLessonScan=false; if(api!=owner||owner.isClosed()||epoch!=accountEpoch) return;
-            CourseCatalog.Entry selected=null; if(catalog!=null) for(CourseCatalog.Entry entry:catalog.entries(false)) if(entry.live!=null&&id.equals(entry.live.optString("lessonId"))) { selected=entry; break; }
-            if(selected==null) selected=new CourseCatalog.Entry(RainApi.object("course_name","课堂 "+id),RainApi.object("lessonId",id)); confirmCheckin(selected);
+            CourseCatalog.Entry selected=null; if(catalog!=null) for(CourseCatalog.Entry entry:catalog.entries(false)) if(entry.live!=null&&scan.lessonId.equals(entry.live.optString("lessonId"))) { selected=entry; break; }
+            if(selected==null) selected=new CourseCatalog.Entry(RainApi.object("course_name","课堂 "+scan.lessonId),RainApi.object("lessonId",scan.lessonId));
+            if(scan.isDynamicCheckin()) { showLiveClass(selected,true); toast(owner.storageWarning()!=null?owner.storageWarning():"动态二维码签到并入课成功"); }
+            else confirmCheckin(selected);
         },e -> { resolvingLessonScan=false; if(api==owner&&epoch==accountEpoch) lessonScanFailure(error(e)); });
     }
     private void lessonScanFailure(String message) {

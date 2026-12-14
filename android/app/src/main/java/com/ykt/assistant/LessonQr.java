@@ -8,6 +8,11 @@ final class LessonQr {
     static final class Payload {
         final String lessonId,url;
         private Payload(String id,String url) { lessonId=id; this.url=url; }
+        boolean isDynamicCheckin() {
+            if(url==null) return false;
+            HttpUrl parsed=HttpUrl.parse(url);
+            return parsed!=null&&parsed.encodedPath().startsWith("/api/v3/lesson/check-in/dynamic-qr-code");
+        }
     }
     static boolean validId(String id) { return id!=null&&id.matches("[0-9]{1,20}")&&!id.matches("0+"); }
     static Payload parse(String raw,int service) {

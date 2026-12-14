@@ -13,7 +13,8 @@ final class MultiAccountCheckin implements AutoCloseable {
     private final AtomicBoolean cancelled=new AtomicBoolean(),started=new AtomicBoolean(); private RainApi current;
     private final AccountStore store; private final Factory factory;
     MultiAccountCheckin(AccountStore store,Factory factory) { this.store=store; this.factory=factory; }
-    List<Result> run(List<AccountStore.Account> selected,int service,String lesson,Progress progress) {
+    List<Result> run(List<AccountStore.Account> selected,int service,String lesson,Progress progress) { return run(selected,service,lesson,null,progress); }
+    List<Result> run(List<AccountStore.Account> selected,int service,String lesson,String dynamicQrUrl,Progress progress) {
         if(!started.compareAndSet(false,true)) throw new IllegalStateException("操作已开始"); List<Result> results=new ArrayList<>(); java.util.Set<String> seen=new java.util.HashSet<>();
         for(AccountStore.Account account:selected) {
             if(cancelled.get()) break; if(account.service!=service||!seen.add(account.key)) { results.add(new Result(account,"账号服务器不一致或重复选择",false)); continue; }
@@ -22,6 +23,7 @@ final class MultiAccountCheckin implements AutoCloseable {
                 client=factory.open(account); synchronized(this) { if(cancelled.get()) { client.close(); break; } current=client; }
                 JSONObject profile=client.profile(); if(!account.uid.equals(profile.optString("user_id"))) throw new Exception("账号身份不符，请重新登录该账号");
                 if(cancelled.get()) break; client.promoteSession(store.storage(account.key));
+                if(dynamicQrUrl!=null&&!dynamicQrUrl.isEmpty()) { progress.update(account,"正在验证动态二维码…"); client.verifyDynamicQr(dynamicQrUrl); }
                 boolean restored=client.restoreLesson(lesson,cancelled::get); if(cancelled.get()) break;
                 if(!restored) { progress.update(account,"正在签到入课…"); client.checkin(lesson); }
                 String message=restored?"已复用本机课堂凭证":"签到入课成功"; results.add(new Result(account,message,true)); progress.update(account,message);
