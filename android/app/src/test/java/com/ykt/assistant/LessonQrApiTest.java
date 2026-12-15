@@ -16,11 +16,14 @@ public class LessonQrApiTest {
             server.start(); RainApi api=new RainApi(server.url("/"),new RainApiTest.Store());
             api.importLoginCookies("sessionid=own-fixture; csrftoken=own-csrf");
             server.enqueue(new MockResponse().setBody("{\"code\":0,\"data\":{\"flow\":\"normal\",\"type\":\"dynamic_checkin\",\"value\":\"1840272410613133056\"}}"));
-            server.enqueue(new MockResponse().setBody("{\"code\":0,\"msg\":\"OK\",\"data\":{}}"));
+            server.enqueue(new MockResponse().setBody("{\"code\":0,\"msg\":\"OK\",\"data\":{\"ticket\":\"qr-ticket-123\"}}"));
+            server.enqueue(new MockResponse().setHeader("set-auth","bearer-jwt").setBody("{\"code\":0,\"data\":{\"lessonToken\":\"ws-jwt\",\"identityId\":\"9001\"}}"));
             RainApi.QrScanResult scan=api.scanLessonQr(LessonQr.parse(v2,0));
             assertTrue(scan.isDynamicCheckin());
             assertEquals("1840272410613133056",scan.lessonId);
-            api.verifyDynamicQr(scan.url);
+            String ticket=api.verifyDynamicQr(scan.url);
+            assertEquals("qr-ticket-123",ticket);
+            api.checkin(scan.lessonId,ticket);
             RecordedRequest scanReq=server.takeRequest();
             assertEquals("/api/v3/app/scan",scanReq.getPath());
             assertEquals("v3",scanReq.getHeader("x-app-flow"));
@@ -30,6 +33,9 @@ public class LessonQrApiTest {
             JSONObject verifyBody=new JSONObject(verifyReq.getBody().readUtf8());
             assertEquals(v2,verifyBody.getString("qrContent"));
             assertTrue(verifyBody.getLong("qrTime")>0);
+            RecordedRequest checkinReq=server.takeRequest();
+            assertEquals("/api/v3/lesson/checkin",checkinReq.getPath());
+            assertEquals("qr-ticket-123",new JSONObject(checkinReq.getBody().readUtf8()).getString("ticket"));
             api.close();
         }
     }

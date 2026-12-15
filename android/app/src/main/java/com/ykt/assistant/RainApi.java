@@ -324,13 +324,19 @@ public class RainApi implements AutoCloseable {
         return new QrScanResult(id,type,payload.url);
     }
     String resolveLessonQr(LessonQr.Payload payload) throws Exception { return scanLessonQr(payload).lessonId; }
-    void verifyDynamicQr(String qrContent) throws Exception {
+    String verifyDynamicQr(String qrContent) throws Exception {
         require(qrContent,"动态二维码内容");
-        call("/api/v3/app/qr-code/verify",object("qrContent",qrContent,"qrTime",System.currentTimeMillis()),false);
+        JSONObject data=call("/api/v3/app/qr-code/verify",object("qrContent",qrContent,"qrTime",System.currentTimeMillis()),false).json.optJSONObject("data");
+        String ticket=data==null?"":data.optString("ticket","");
+        if(ticket.isEmpty()) throw new Failure("动态二维码校验未返回有效凭证，请重新扫码",502);
+        return ticket;
     }
-    public void checkin(String id) throws Exception {
+    public void checkin(String id) throws Exception { checkin(id,null); }
+    public void checkin(String id,String ticket) throws Exception {
         require(id,"课堂 ID");
-        Result result=call("/api/v3/lesson/checkin",object("source",21,"lessonId",id,"joinIfNotIn",true),false);
+        JSONObject payload=object("source",21,"lessonId",id,"joinIfNotIn",true);
+        if(ticket!=null&&!ticket.isEmpty()) payload.put("ticket",ticket);
+        Result result=call("/api/v3/lesson/checkin",payload,false);
         JSONObject checkinData=result.json.getJSONObject("data");
         String token=checkinData.optString("lessonToken"),identity=checkinData.optString("identityId","");
         if(result.auth==null||result.auth.isEmpty()||token.isEmpty()) throw new Failure("签到未返回完整课堂凭证，请重试",502);

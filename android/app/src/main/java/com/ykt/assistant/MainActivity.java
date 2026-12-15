@@ -266,8 +266,8 @@ public class MainActivity extends Activity {
         work(() -> {
             RainApi.QrScanResult scan=owner.scanLessonQr(payload);
             if(scan.isDynamicCheckin()) {
-                owner.verifyDynamicQr(scan.url);
-                if(!scan.lessonId.equals(owner.lesson())&&!owner.restoreLesson(scan.lessonId)) owner.checkin(scan.lessonId);
+                String ticket=owner.verifyDynamicQr(scan.url);
+                owner.checkin(scan.lessonId,ticket);
             }
             return scan;
         },scan -> {

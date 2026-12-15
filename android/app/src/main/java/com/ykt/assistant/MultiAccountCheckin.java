@@ -23,9 +23,10 @@ final class MultiAccountCheckin implements AutoCloseable {
                 client=factory.open(account); synchronized(this) { if(cancelled.get()) { client.close(); break; } current=client; }
                 JSONObject profile=client.profile(); if(!account.uid.equals(profile.optString("user_id"))) throw new Exception("账号身份不符，请重新登录该账号");
                 if(cancelled.get()) break; client.promoteSession(store.storage(account.key));
-                if(dynamicQrUrl!=null&&!dynamicQrUrl.isEmpty()) { progress.update(account,"正在验证动态二维码…"); client.verifyDynamicQr(dynamicQrUrl); }
-                boolean restored=client.restoreLesson(lesson,cancelled::get); if(cancelled.get()) break;
-                if(!restored) { progress.update(account,"正在签到入课…"); client.checkin(lesson); }
+                String ticket=null;
+                if(dynamicQrUrl!=null&&!dynamicQrUrl.isEmpty()) { progress.update(account,"正在验证动态二维码…"); ticket=client.verifyDynamicQr(dynamicQrUrl); }
+                boolean restored=ticket==null&&client.restoreLesson(lesson,cancelled::get); if(cancelled.get()) break;
+                if(!restored) { progress.update(account,"正在签到入课…"); client.checkin(lesson,ticket); }
                 String message=restored?"已复用本机课堂凭证":"签到入课成功"; results.add(new Result(account,message,true)); progress.update(account,message);
             } catch(Exception error) { if(cancelled.get()) break; String message=error instanceof RainApi.Failure?error.getMessage():"账号校验或入课失败，请重新登录后重试"; results.add(new Result(account,message,false)); progress.update(account,message); }
             finally { if(client!=null) client.close(); synchronized(this) { if(current==client) current=null; } }
