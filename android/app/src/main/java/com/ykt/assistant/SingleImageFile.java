@@ -27,11 +27,24 @@ final class SingleImageFile {
         if(cancelled.getAsBoolean()) throw new InterruptedIOException("保存已取消");
         try(OutputStream output=context.getContentResolver().openOutputStream(destination,"w")) {
             if(output==null) throw new IOException("无法打开图片保存位置");
-            for(int offset=0;offset<bytes.length;) {
-                if(cancelled.getAsBoolean()) throw new InterruptedIOException("保存已取消");
-                int count=Math.min(32*1024,bytes.length-offset); output.write(bytes,offset,count); offset+=count; progress.accept((int)(offset*100L/bytes.length));
-            }
-            output.flush(); if(cancelled.getAsBoolean()) throw new InterruptedIOException("保存已取消");
+            writeTo(output,cancelled,progress);
         }
+    }
+    void saveToTarget(DownloadSettings.Target target,BooleanSupplier cancelled,IntConsumer progress) throws Exception {
+        if(cancelled.getAsBoolean()) { target.abort(); throw new InterruptedIOException("保存已取消"); }
+        try(OutputStream output=target.openOutputStream()) {
+            writeTo(output,cancelled,progress);
+            target.commit();
+        } catch(Exception e) {
+            target.abort();
+            throw e;
+        }
+    }
+    private void writeTo(OutputStream output,BooleanSupplier cancelled,IntConsumer progress) throws Exception {
+        for(int offset=0;offset<bytes.length;) {
+            if(cancelled.getAsBoolean()) throw new InterruptedIOException("保存已取消");
+            int count=Math.min(32*1024,bytes.length-offset); output.write(bytes,offset,count); offset+=count; if(progress!=null) progress.accept((int)(offset*100L/bytes.length));
+        }
+        output.flush(); if(cancelled.getAsBoolean()) throw new InterruptedIOException("保存已取消");
     }
 }

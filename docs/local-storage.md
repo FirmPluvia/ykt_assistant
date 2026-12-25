@@ -42,3 +42,7 @@ Cookie 与课堂凭证分开保存：Cookie 仍为内部私有目录明文，见
 ## 答案图片
 
 系统选择器授予临时读取权限，重编码图片及上传 URL 仅在当前课堂草稿内存中保存，不额外写入相册或持久化答案缓存。新轮次清空图片；移除草稿引用不删除图床对象。
+
+## 默认下载路径偏好
+
+保存在应用内部 `native_preferences` 中，跨账号生效、退出账号不清除：默认路径为 `Download/雨课堂课件`（`download_subdir`），支持自定义 `Download/` 子目录、通过系统 SAF 目录选择器持久化保存自定义目录 URI（`download_tree_uri` / `download_tree_label`），以及设置单份下载前是否每次询问位置（`download_ask_every_time`，默认关闭）。Android 10+ 默认目录通过 `MediaStore.Downloads` 写入，无需额外存储权限。

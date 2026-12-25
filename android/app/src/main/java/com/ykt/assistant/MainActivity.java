@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
     private static final String PROJECT_URL="https://github.com/FirmPluvia/ykt_assistant";
     private static final int ATTENDANCE_WARNING=0xffa23332;
     private static final int ATTENDANCE_CHECK=7,ATTENDANCE_CROSS=8,ATTENDANCE_PENDING=9;
-    private static final int SAVE=42,SAVE_IMAGE=44,SCAN_LESSON=46;
+    private static final int SAVE=42,SAVE_IMAGE=44,SCAN_LESSON=46,PICK_DOWNLOAD_DIR=48,PICK_BATCH_DIR=50;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
     private final LruCache<String,Bitmap> bitmaps=new LruCache<String,Bitmap>(16*1024*1024) {
@@ -546,9 +546,32 @@ public class MainActivity extends Activity {
         if(user==null) { emptyCard("登录后查看课堂动态","扫码连接账号，查看最近上课、签到与课件。","扫码登录",this::openLogin); return; }
         LinearLayout section=row(); section.addView(text("最近课堂",18,INK,true),new LinearLayout.LayoutParams(0,-2,1));
         feedRefresh=text("刷新动态",12,GREEN,true); feedRefresh.setGravity(Gravity.CENTER); feedRefresh.setPadding(dp(14),dp(12),0,dp(12)); feedRefresh.setMinHeight(dp(44)); feedRefresh.setOnClickListener(v -> loadActivities()); section.addView(feedRefresh); body.addView(section); gap(body,12);
+        LinearLayout feedTools=row();
         feedFilter=button("筛选动态",false,this::openActivityFilters);
         feedFilter.setMinimumHeight(dp(44));
-        body.addView(feedFilter,lp(-1,-2)); gap(body,12);
+        feedTools.addView(feedFilter,new LinearLayout.LayoutParams(0,-2,1));
+        feedBatchToggle=button(batchSelectMode?"退出多选":"批量导出",false,this::toggleBatchSelectMode);
+        feedBatchToggle.setMinimumHeight(dp(44));
+        feedBatchToggle.setTag("feed-batch-toggle");
+        LinearLayout.LayoutParams batchToggleLp=lp(112,-2); batchToggleLp.leftMargin=dp(10);
+        feedTools.addView(feedBatchToggle,batchToggleLp);
+        body.addView(feedTools,lp(-1,-2)); gap(body,10);
+        feedBatchBar=compactCard();
+        feedBatchBar.setTag("feed-batch-bar");
+        LinearLayout batchTop=row();
+        feedBatchCount=text("已选 0 节课堂",13,INK,true);
+        batchTop.addView(feedBatchCount,new LinearLayout.LayoutParams(0,-2,1));
+        feedBatchAll=button("全选本页",false,this::toggleSelectAllFeedLessons);
+        feedBatchAll.setMinimumHeight(dp(38));
+        feedBatchAll.setTag("feed-batch-all");
+        batchTop.addView(feedBatchAll,lp(104,38));
+        feedBatchBar.addView(batchTop); gap(feedBatchBar,10);
+        feedBatchStart=button("开始批量导出",true,this::openBatchExportOptions);
+        feedBatchStart.setMinimumHeight(dp(44));
+        feedBatchStart.setTag("feed-batch-start");
+        feedBatchBar.addView(feedBatchStart,lp(-1,-2));
+        LinearLayout.LayoutParams batchBarLp=lp(-1,-2); batchBarLp.bottomMargin=dp(12);
+        body.addView(feedBatchBar,batchBarLp);
         feedScroll=contentScroll; feedBody=body; feedAccount=accountEpoch; feedCards.clear();
         feedScroll.setFocusableInTouchMode(true); feedScroll.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS); feedScroll.requestFocus();
         feedWarning=column(); feedEmpty=column(); feedRows=column(); body.addView(feedWarning); body.addView(feedEmpty); body.addView(feedRows);
@@ -557,19 +580,22 @@ public class MainActivity extends Activity {
         feedEnd=text("",11,MUTED,false); body.addView(feedEnd); gap(body,14); feedUpdated=text("",10,MUTED,false); feedUpdated.setGravity(Gravity.CENTER); body.addView(feedUpdated); bindFeed();
     }
     private ScrollView feedScroll;
-    private LinearLayout feedBody,feedRows,feedWarning,feedEmpty;
-    private TextView feedRefresh,feedPageError,feedEnd,feedUpdated;
-    private Button feedMore,feedFilter;
+    private LinearLayout feedBody,feedRows,feedWarning,feedEmpty,feedBatchBar;
+    private TextView feedRefresh,feedPageError,feedEnd,feedUpdated,feedBatchCount;
+    private Button feedMore,feedFilter,feedBatchToggle,feedBatchAll,feedBatchStart;
+    private boolean batchSelectMode;
+    private final java.util.LinkedHashSet<String> batchSelectedLessons=new java.util.LinkedHashSet<>();
     private int feedAccount=-1;
     private final java.util.Map<String,FeedCard> feedCards=new java.util.LinkedHashMap<>();
     private String feedKey(ActivityFeed.Entry entry) { return entry.lessonId().isEmpty()?ActivityFeed.label(entry.raw,"id",entry.raw.toString()):"lesson:"+entry.lessonId(); }
     private void clearFeedViews() {
-        feedScroll=null; feedBody=null; feedRows=null; feedWarning=null; feedEmpty=null; feedCards.clear(); feedAccount=-1;
+        feedScroll=null; feedBody=null; feedRows=null; feedWarning=null; feedEmpty=null; feedBatchBar=null; feedBatchCount=null; feedBatchToggle=null; feedBatchAll=null; feedBatchStart=null; feedCards.clear(); feedAccount=-1;
     }
     private void setLabel(TextView view,String value) { if(!view.getText().toString().equals(value)) view.setText(value); }
     private final class FeedCard {
         ActivityFeed.Entry entry;
         final LinearLayout view, status;
+        final CheckBox selector;
         final TextView course,title,metadata,attendance;
         final View signedIcon,absentIcon,pendingIcon;
 
@@ -620,14 +646,37 @@ public class MainActivity extends Activity {
             statusSpace.gravity=Gravity.CENTER_VERTICAL;
             view.addView(status,statusSpace);
 
+            selector=new CheckBox(MainActivity.this);
+            selector.setButtonTintList(ColorStateList.valueOf(GREEN));
+            selector.setClickable(false);
+            selector.setFocusable(false);
+            selector.setVisibility(View.GONE);
+            selector.setTag("feed-card-check");
+            LinearLayout.LayoutParams checkLp=lp(-2,-2); checkLp.leftMargin=dp(6);
+            view.addView(selector,checkLp);
+
             view.setFocusable(true);
-            view.setOnClickListener(v->openActivity(this.entry));
+            view.setOnClickListener(v->{
+                if(batchSelectMode) {
+                    String id=this.entry.lessonId();
+                    if(id.isEmpty()) { toast("仅支持批量导出课堂记录中的课件"); return; }
+                    if(!batchSelectedLessons.remove(id)) batchSelectedLessons.add(id);
+                    bindFeed();
+                } else {
+                    openActivity(this.entry);
+                }
+            });
             bind(entry);
         }
 
         void bind(ActivityFeed.Entry entry) {
             this.entry=entry;
             boolean classroom=!entry.lessonId().isEmpty();
+            boolean selected=batchSelectMode&&classroom&&batchSelectedLessons.contains(entry.lessonId());
+            selector.setVisibility(batchSelectMode&&classroom?View.VISIBLE:View.GONE);
+            selector.setChecked(selected);
+            view.setAlpha(batchSelectMode&&!classroom?0.45f:1f);
+            view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x142c5846),bg(selected?PALE:WHITE,16,selected?0:LINE),bg(WHITE,16,0)));
             LessonReport report=classroom?reports.get(entry.lessonId()):null;
             setLabel(course,entry.course());
             setLabel(title,entry.title());
@@ -655,6 +704,19 @@ public class MainActivity extends Activity {
         if(!activityCourseFilter.isEmpty()) filterLabel+=" · "+activityCourseFilter;
         setLabel(feedFilter,hasActivityFilter()?"筛选动态 · "+filterLabel:"筛选动态");
         List<ActivityFeed.Entry> displayed=displayedActivities();
+        if(feedBatchToggle!=null) setLabel(feedBatchToggle,batchSelectMode?"退出多选":"批量导出");
+        if(feedBatchBar!=null) {
+            feedBatchBar.setVisibility(batchSelectMode?View.VISIBLE:View.GONE);
+            if(batchSelectMode) {
+                int selectable=0,selectedVisible=0;
+                for(ActivityFeed.Entry item:displayed) if(!item.lessonId().isEmpty()) { selectable++; if(batchSelectedLessons.contains(item.lessonId())) selectedVisible++; }
+                setLabel(feedBatchCount,"已选 "+batchSelectedLessons.size()+" 节课堂");
+                boolean allSelected=selectable>0&&selectedVisible==selectable;
+                setLabel(feedBatchAll,allSelected?"取消全选":"全选本页");
+                feedBatchAll.setEnabled(selectable>0);
+                feedBatchStart.setEnabled(!batchSelectedLessons.isEmpty());
+            }
+        }
         feedEmpty.removeAllViews();
         if(hasActivityFilter()&&activityFeed!=null&&displayed.isEmpty()) {
             LinearLayout empty=card();
@@ -698,7 +760,7 @@ public class MainActivity extends Activity {
     private final Runnable saveActivityCache=this::flushActivityCache;
     private void bindActivityCache(RainApi owner) {
         String scope=owner.host()+"|"+user.optString("user_id");
-        if(!scope.equals(activityScope)) { if(!activityScope.isEmpty()) { activityFeed=null; activityTimeline=null; reports.clear(); reportAt.clear(); historyDecks.clear(); deckAt.clear(); clearFeedViews(); } activityScope=scope; activitySession=activityStore.session(owner.host(),user.optString("user_id")); activityCacheLoaded=false; activityCacheWarning=false; }
+        if(!scope.equals(activityScope)) { if(!activityScope.isEmpty()) { activityFeed=null; activityTimeline=null; reports.clear(); reportAt.clear(); historyDecks.clear(); deckAt.clear(); batchSelectMode=false; batchSelectedLessons.clear(); clearFeedViews(); } activityScope=scope; activitySession=activityStore.session(owner.host(),user.optString("user_id")); activityCacheLoaded=false; activityCacheWarning=false; }
     }
     private void persistActivities() { ui.removeCallbacks(saveActivityCache); ui.postDelayed(saveActivityCache,250); }
     private void flushActivityCache() {
@@ -1206,6 +1268,7 @@ public class MainActivity extends Activity {
         else { LinearLayout cookieLogin=compactCard(),line=row(); line.addView(text("使用 Cookie",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); line.addView(accountAction("Cookie 登录",this::openCookieLogin),lp(104,44)); cookieLogin.addView(line); addAccountCard(cookieLogin); }
         LinearLayout checkinCard=compactCard(),checkinRow=row(),checkinNames=column(); checkinNames.addView(text("签到与入课",14,INK,true)); gap(checkinNames,4); TextView checkinSummary=text(CheckinSettings.summary(prefs),11,MUTED,false); checkinSummary.setSingleLine(true); checkinSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); checkinNames.addView(checkinSummary); LinearLayout.LayoutParams checkinNameParams=new LinearLayout.LayoutParams(0,-2,1); checkinNameParams.rightMargin=dp(8); checkinRow.addView(checkinNames,checkinNameParams); TextView editCheckin=accountAction("设置",this::openCheckinSettings); editCheckin.setContentDescription("签到与入课设置"); checkinRow.addView(editCheckin,lp(104,44)); checkinCard.addView(checkinRow); addAccountCard(checkinCard);
         SyncSettings sync=syncSettings();if(sync!=null&&sync.available()){LinearLayout syncCard=compactCard(),syncRow=row();syncRow.addView(text("同步请求",14,INK,true),new LinearLayout.LayoutParams(0,-2,1));syncRow.addView(accountAction("同步设置",this::openSyncSettings),lp(104,44));syncCard.addView(syncRow);addAccountCard(syncCard);}
+        LinearLayout downloadCard=compactCard(),downloadRow=row(),downloadNames=column(); downloadNames.addView(text("下载路径",14,INK,true)); gap(downloadNames,4); TextView downloadSummary=text(DownloadSettings.summary(prefs),11,MUTED,false); downloadSummary.setSingleLine(true); downloadSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); downloadNames.addView(downloadSummary); LinearLayout.LayoutParams downloadNameParams=new LinearLayout.LayoutParams(0,-2,1); downloadNameParams.rightMargin=dp(8); downloadRow.addView(downloadNames,downloadNameParams); TextView editDownload=accountAction("路径设置",this::openDownloadSettings); editDownload.setContentDescription("默认下载路径设置"); downloadRow.addView(editDownload,lp(104,44)); downloadCard.addView(downloadRow); addAccountCard(downloadCard);
         accountSection("高级服务");
         LinearLayout aiCard=compactCard(),aiRow=row(),aiNames=column(); aiNames.addView(text("AI 答题",14,INK,true)); gap(aiNames,4); TextView aiSummary=text(new AiSettings(this).preview().summary(),11,MUTED,false); aiSummary.setSingleLine(true); aiSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); aiNames.addView(aiSummary); aiRow.addView(aiNames,new LinearLayout.LayoutParams(0,-2,1)); aiRow.addView(accountAction("配置 AI",this::openAiSettings),lp(104,44)); aiCard.addView(aiRow); addAccountCard(aiCard);
         LinearLayout taskCard=compactCard(),taskRow=row();
@@ -1213,7 +1276,7 @@ public class MainActivity extends Activity {
         taskRow.addView(accountAction("管理任务",this::openTaskSettings),lp(104,44));
         taskCard.addView(taskRow);
         addAccountCard(taskCard);
-        accountSection("使用小提示"); LinearLayout guide=compactCard(); guideRow(guide,"01","连接账号","支持二维码、账号密码、短信及 Cookie 登录"); guideRow(guide,"02","确认签到与入课","点击查看课堂以签到入课或使用课堂ID/扫码签到入课"); guideRow(guide,"03","AI答题","配置AI答题的API接口与Key，随后可在答题时使用AI辅助分析"); guideRow(guide,"04","保存课件","支持图片版 PPTX、图片 ZIP 和单页保存"); addAccountCard(guide);
+        accountSection("使用小提示"); LinearLayout guide=compactCard(); guideRow(guide,"01","连接账号","支持二维码、账号密码、短信及 Cookie 登录"); guideRow(guide,"02","确认签到与入课","点击查看课堂以签到入课或使用课堂ID/扫码签到入课"); guideRow(guide,"03","AI答题","配置AI答题的API接口与Key，随后可在答题时使用AI辅助分析"); guideRow(guide,"04","保存课件","支持图片版 PPTX、图片 ZIP、单页保存及动态页批量导出"); addAccountCard(guide);
         accountSection("关于应用"); LinearLayout about=compactCard(),aboutRow=row(); aboutRow.addView(text("作者 FirmPluvia",13,INK,true),new LinearLayout.LayoutParams(0,-2,1)); aboutRow.addView(accountAction("项目主页",() -> openWeb(PROJECT_URL)),lp(88,44)); about.addView(aboutRow); addAccountCard(about);
         TextView foot=text("雨课堂助手 "+BuildConfig.VERSION_NAME,10,MUTED,false); foot.setGravity(Gravity.CENTER); body.addView(foot);
     }
@@ -1825,6 +1888,42 @@ public class MainActivity extends Activity {
         sheet.dialog.setOnDismissListener(d -> { if(tab==2&&!isDestroyed()) render(); }); showSheet(sheet);
         if(sheet.dialog.getWindow()!=null) sheet.dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
+    private Runnable refreshDownloadSettingsUi;
+    private void openDownloadSettings() {
+        Sheet sheet=createSheet("默认下载路径设置","适用于课件下载、单页图片保存和动态页批量导出，默认保存到 Download/雨课堂课件。");
+        TextView currentPath=text("",12,GREEN,true); currentPath.setTag("download-current-path"); sheet.panel.addView(currentPath); gap(sheet.panel,12);
+        sheet.panel.addView(text("Download 下的默认子目录",11,MUTED,false)); gap(sheet.panel,6);
+        android.widget.EditText subDirInput=loginField("例如：雨课堂课件 或 雨课堂课件/高数",false); subDirInput.setTag("download-subdir-input"); subDirInput.setContentDescription("默认下载子目录"); sheet.panel.addView(subDirInput,lp(-1,48)); gap(sheet.panel,10);
+        Button saveSubDir=button("保存默认子目录",true,() -> {}); saveSubDir.setTag("download-save-subdir"); sheet.panel.addView(saveSubDir); gap(sheet.panel,10);
+        Button pickTree=button("选择自定义目录",false,() -> {
+            Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try { startActivityForResult(pick,PICK_DOWNLOAD_DIR); } catch(Exception e) { toast("未找到系统目录选择器"); }
+        }); pickTree.setTag("download-pick-tree"); sheet.panel.addView(pickTree); gap(sheet.panel,12);
+        CheckBox askEveryTime=new CheckBox(this); askEveryTime.setText("单份下载前每次询问保存位置"); askEveryTime.setTextColor(INK); askEveryTime.setTextSize(13); askEveryTime.setButtonTintList(ColorStateList.valueOf(GREEN)); askEveryTime.setMinHeight(dp(44)); askEveryTime.setTag("download-ask-every-time");
+        sheet.panel.addView(askEveryTime); gap(sheet.panel,10);
+        Button resetPath=button("恢复默认路径",false,() -> {}); resetPath.setTag("download-reset-path"); sheet.panel.addView(resetPath);
+        Runnable syncUi=() -> {
+            currentPath.setText("当前默认路径："+DownloadSettings.displayPath(prefs));
+            subDirInput.setText(DownloadSettings.subDir(prefs));
+            askEveryTime.setChecked(DownloadSettings.askEveryTime(prefs));
+        };
+        syncUi.run();
+        refreshDownloadSettingsUi=syncUi;
+        askEveryTime.setOnCheckedChangeListener((v,value) -> DownloadSettings.setAskEveryTime(prefs,value));
+        saveSubDir.setOnClickListener(v -> {
+            DownloadSettings.saveSubDir(prefs,subDirInput.getText().toString());
+            syncUi.run();
+            toast("默认下载路径已保存为 "+DownloadSettings.displayPath(prefs));
+        });
+        resetPath.setOnClickListener(v -> {
+            DownloadSettings.reset(prefs);
+            syncUi.run();
+            toast("已恢复默认下载路径：Download/"+DownloadSettings.DEFAULT_SUBDIR);
+        });
+        sheet.dialog.setOnDismissListener(d -> { if(refreshDownloadSettingsUi==syncUi) refreshDownloadSettingsUi=null; if(tab==2&&!isDestroyed()) render(); }); showSheet(sheet);
+        if(sheet.dialog.getWindow()!=null) sheet.dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
     private void guideRow(LinearLayout parent,String number,String title,String description) { if(parent.getChildCount()>0) gap(parent,12); LinearLayout r=row(); r.setGravity(Gravity.TOP); r.addView(pill(number,GREEN,PALE)); LinearLayout details=column(); details.setPadding(dp(12),0,0,0); details.addView(text(title,13,INK,true)); gap(details,4); details.addView(text(description,11,MUTED,false)); r.addView(details,new LinearLayout.LayoutParams(0,-2,1)); parent.addView(r); }
     private void logout() {
         if(user==null) return;
@@ -1848,7 +1947,7 @@ public class MainActivity extends Activity {
         RainApi previous=api; api=null; vault.clear(); lessonCache.revoke(); activityStore.revoke(); feedIo.execute(activityStore::purgeRevoked); ui.removeCallbacks(saveActivityCache); activitySession=null; activityScope=""; activityCacheLoaded=false; activityTimeline=null; waitingActivityReport=null; reportAt.clear(); deckAt.clear(); historyDecks.clear(); clearFeedViews();
         user=null; presentation=null; catalog=null; activityFeed=null; activityCourseFilter=""; activityTypeFilter=0; feedVisibleLimit=10; selectedActivity=null; selectedReport=null; historyPresentation=null; historySummary=null; reports.clear(); attendanceLoading.clear(); activityRevision++; reportTickets.clear(); historyRevision++; activityUpdated=0; activityError=null; historyError=null; dynamicView=FEED; loadingActivities=false; loadingReport=false; loadingHistory=false; loadingMore=false; pageError=null; activeDownload=null; courseError=null; courseUpdated=0; currentCourse=""; connection="等待课堂连接";
         fetchingPpt=false; joining=false; loadingCourses=false; locationSubmitting=false; downloading=false; onlyLive=false; page=0; tab=0;
-        if(imageJob!=null) imageJob.cancel(); imageJob=null; pendingImage=null;
+        batchSelectMode=false; batchSelectedLessons.clear(); if(activeBatchExport!=null) { activeBatchExport.cancel(); activeBatchExport=null; } clearPendingBatch(); if(imageJob!=null) imageJob.cancel(); imageJob=null; pendingImage=null;
         pendingFormat=null; exportPresentation=null; pendingExportApi=null; bitmaps.evictAll();
         cancelLocationFlow();
         for(Dialog dialog:new ArrayList<>(dialogs)) if(dialog.isShowing()) dialog.dismiss(); dialogs.clear();
@@ -2217,16 +2316,39 @@ public class MainActivity extends Activity {
             FrameLayout radio=new FrameLayout(this); option.addView(radio,lp(24,24)); radios[i]=radio; rows[i]=option; sheet.panel.addView(option,lp(-1,-2)); gap(sheet.panel,10);
             option.setOnClickListener(v -> { selected[0]=index; updateFormatRows(rows,radios,index); });
         }
-        updateFormatRows(rows,radios,0); gap(sheet.panel,10); sheet.panel.addView(text("PPTX 由课件页面图片生成，不是原始可编辑 PPT。",11,MUTED,false)); gap(sheet.panel,20);
-        sheet.panel.addView(button("选择保存位置",true,() -> {
-            sheet.dialog.dismiss();
-            if(account!=accountEpoch||api!=owner||owner==null||owner.isClosed()) { toast("账号已变更，请重新选择课件"); return; }
-            String format=formats[selected[0]],mime=selected[0]==0?"application/vnd.openxmlformats-officedocument.presentationml.presentation":"application/zip";
+        updateFormatRows(rows,radios,0); gap(sheet.panel,10); sheet.panel.addView(text("PPTX 由课件页面图片生成，不是原始可编辑 PPT。",11,MUTED,false)); gap(sheet.panel,6);
+        sheet.panel.addView(text("默认保存路径："+DownloadSettings.displayPath(prefs),11,GREEN,true)); gap(sheet.panel,18);
+        Runnable launchPicker=() -> {
+            String format=formats[selected[0]],mime=SlideExporter.mimeForFormat(format);
             pendingFormat=format; exportPresentation=selectedPresentation; pendingExportApi=owner; pendingExportEpoch=account;
-            String title=selectedPresentation.optString("title","雨课堂课件").replaceAll("[\\\\/:*?\"<>|]","_");
+            String title=DownloadSettings.sanitizeFileName(selectedPresentation.optString("title","雨课堂课件"),"雨课堂课件",100);
             Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,title+"."+format);
             try { startActivityForResult(save,SAVE); } catch(Exception e) { pendingFormat=null; exportPresentation=null; pendingExportApi=null; toast("未找到系统文件保存程序"); }
+        };
+        sheet.panel.addView(button("保存到默认路径",true,() -> {
+            sheet.dialog.dismiss();
+            if(account!=accountEpoch||api!=owner||owner==null||owner.isClosed()) { toast("账号已变更，请重新选择课件"); return; }
+            if(DownloadSettings.askEveryTime(prefs)) { launchPicker.run(); return; }
+            startDirectPresentationExport(owner,account,selectedPresentation,formats[selected[0]]);
+        })); gap(sheet.panel,10);
+        sheet.panel.addView(button("选择保存位置",false,() -> {
+            sheet.dialog.dismiss();
+            if(account!=accountEpoch||api!=owner||owner==null||owner.isClosed()) { toast("账号已变更，请重新选择课件"); return; }
+            launchPicker.run();
         }));  showSheet(sheet);
+    }
+    private void startDirectPresentationExport(RainApi owner,int ownerEpoch,JSONObject p,String format) {
+        if(downloading||pendingFormat!=null||activeBatchExport!=null) { toast("已有保存任务，请先完成"); return; }
+        String title=DownloadSettings.sanitizeFileName(p.optString("title","雨课堂课件"),"雨课堂课件",100);
+        String fileName=title+"."+format;
+        String mime=SlideExporter.mimeForFormat(format);
+        downloading=true; DownloadTask job=new DownloadTask(owner,ownerEpoch); activeDownload=job;
+        DownloadPanel panel=new DownloadPanel(job,p.optString("title","当前课件")); job.panel=panel;
+        work(() -> {
+            DownloadSettings.Target target=DownloadSettings.openTarget(this,prefs,null,fileName,mime);
+            SlideExporter.saveToTarget(this,s -> owner.slideImage(s,job),p,format,target,job::publish,job);
+            return target.displayPath;
+        },savedPath -> { downloading=false; activeDownload=null; panel.finish(true,false,"课件已保存到 "+savedPath); },e -> { downloading=false; activeDownload=null; boolean cancelled=job.cancelled.get(); panel.finish(false,cancelled,cancelled?"保存任务已停止":error(e)); });
     }
     private SingleImageFile pendingImage;
     private ImageSaveJob imageJob;
@@ -2245,21 +2367,44 @@ public class MainActivity extends Activity {
         try { slide=new JSONObject(slides.getJSONObject(index).toString()); } catch(Exception e) { toast("本页数据不完整，请刷新课件"); return; }
         RainApi owner=api; int account=accountEpoch; String title=deck.optString("title","雨课堂课件");
         Sheet sheet=createSheet("本页图片",title+" · 第 "+(index+1)+" 页");
-        sheet.panel.addView(button("保存此页图片",true,() -> {
+        sheet.panel.addView(text("默认保存路径："+DownloadSettings.displayPath(prefs),11,GREEN,true)); gap(sheet.panel,14);
+        sheet.panel.addView(button("保存到默认路径",true,() -> {
             sheet.dialog.dismiss(); if(account!=accountEpoch||owner==null||api!=owner||owner.isClosed()) { toast("账号已变更，请重新选择图片"); return; }
-            if(downloading||pendingFormat!=null) { toast("已有保存任务，请先完成"); return; }
-            fetchSingleImage(owner,slide,title,index+1);
+            if(downloading||pendingFormat!=null||activeBatchExport!=null) { toast("已有保存任务，请先完成"); return; }
+            fetchSingleImage(owner,slide,title,index+1,!DownloadSettings.askEveryTime(prefs));
+        })); gap(sheet.panel,10);
+        sheet.panel.addView(button("选择保存位置",false,() -> {
+            sheet.dialog.dismiss(); if(account!=accountEpoch||owner==null||api!=owner||owner.isClosed()) { toast("账号已变更，请重新选择图片"); return; }
+            if(downloading||pendingFormat!=null||activeBatchExport!=null) { toast("已有保存任务，请先完成"); return; }
+            fetchSingleImage(owner,slide,title,index+1,false);
         }));  showSheet(sheet);
     }
-    private void fetchSingleImage(RainApi owner,JSONObject slide,String title,int pageNumber) {
+    private void fetchSingleImage(RainApi owner,JSONObject slide,String title,int pageNumber,boolean directSave) {
         ImageSaveJob job=new ImageSaveJob(owner); imageJob=job; downloading=true; pendingFormat="image";
-        Sheet loading=createSheet("正在读取图片","读取完成后可选择图片保存位置。"); ProgressBar spinner=new ProgressBar(this); spinner.setIndeterminateTintList(ColorStateList.valueOf(GREEN)); LinearLayout.LayoutParams p=lp(28,28); p.gravity=Gravity.CENTER_HORIZONTAL; loading.panel.addView(spinner,p); gap(loading.panel,18);
+        Sheet loading=createSheet(directSave?"正在保存本页图片":"正在读取图片",directSave?"正在下载并保存到 "+DownloadSettings.displayPath(prefs):"读取完成后可选择图片保存位置。"); ProgressBar spinner=new ProgressBar(this); spinner.setIndeterminateTintList(ColorStateList.valueOf(GREEN)); LinearLayout.LayoutParams p=lp(28,28); p.gravity=Gravity.CENTER_HORIZONTAL; loading.panel.addView(spinner,p); gap(loading.panel,18);
         loading.close.setOnClickListener(v->{ job.cancel(); loading.dialog.cancel(); }); loading.dialog.setOnDismissListener(d -> { if(imageJob==job&&downloading) job.cancel(); }); showSheet(loading);
+        if(directSave) {
+            work(() -> {
+                SingleImageFile file=SingleImageFile.from(owner.slideImage(slide,job));
+                if(job.getAsBoolean()) throw new java.io.InterruptedIOException("保存已取消");
+                String name=DownloadSettings.sanitizeFileName(title,"雨课堂课件",80)+"-第"+pageNumber+"页."+file.extension;
+                DownloadSettings.Target target=DownloadSettings.openTarget(this,prefs,null,name,file.mime);
+                file.saveToTarget(target,job,null);
+                return target.displayPath;
+            },savedPath -> {
+                if(imageJob!=job) return; downloading=false; loading.dialog.dismiss(); clearSingleImage(job);
+                toast("本页图片已保存到 "+savedPath);
+            },e -> {
+                if(imageJob!=job) return; downloading=false; loading.dialog.dismiss(); clearSingleImage(job);
+                toast(job.getAsBoolean()?"已取消保存":"图片保存失败："+error(e));
+            });
+            return;
+        }
         work(() -> { SingleImageFile file=SingleImageFile.from(owner.slideImage(slide,job)); if(job.getAsBoolean()) throw new java.io.InterruptedIOException("保存已取消"); return file; },file -> {
             if(imageJob!=job) return; downloading=false; loading.dialog.dismiss();
             if(job.getAsBoolean()) { clearSingleImage(job); toast("已取消保存"); return; }
             pendingImage=file;
-            String name=title.replace('\\','_').replace('/','_').replaceAll("[\\p{Cntrl}:*?\"<>|]","_").trim(); if(name.isEmpty()) name="雨课堂课件"; if(name.length()>80) name=name.substring(0,80);
+            String name=DownloadSettings.sanitizeFileName(title,"雨课堂课件",80);
             Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(file.mime).putExtra(Intent.EXTRA_TITLE,name+"-第"+pageNumber+"页."+file.extension);
             try { startActivityForResult(save,SAVE_IMAGE); } catch(Exception e) { clearSingleImage(job); toast("未找到系统文件保存程序"); }
         },e -> { if(imageJob!=job) return; downloading=false; loading.dialog.dismiss(); clearSingleImage(job); toast(job.getAsBoolean()?"已取消保存":"图片读取失败："+error(e)); });
@@ -2336,9 +2481,223 @@ public class MainActivity extends Activity {
             action.setEnabled(true); action.setContentDescription("关闭保存课件"); action.setOnClickListener(v -> sheet.dialog.dismiss());
         }
     }
+    private BatchExportTask activeBatchExport;
+    private List<BatchSlideExporter.LessonItem> pendingBatchItems;
+    private String pendingBatchFormat;
+    private boolean pendingBatchMerge;
+    private RainApi pendingBatchApi;
+    private int pendingBatchEpoch;
+
+    private final class BatchExportTask implements java.util.function.BooleanSupplier {
+        final RainApi owner; final int epoch; final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean();
+        BatchExportPanel panel;
+        BatchExportTask(RainApi owner,int epoch) { this.owner=owner; this.epoch=epoch; }
+        @Override public boolean getAsBoolean() { return cancelled.get()||owner.isClosed()||epoch!=accountEpoch||Thread.currentThread().isInterrupted(); }
+        void cancel() {
+            cancelled.set(true); owner.cancelOperation(this);
+            if(panel!=null&&panel.sheet.dialog.isShowing()) {
+                panel.headline.setText("正在取消…");
+                panel.description.setText("正在停止批量导出并清理未完成的文件");
+                panel.action.setEnabled(false);
+            }
+        }
+    }
+
+    private final class BatchExportPanel {
+        final Sheet sheet;
+        final TextView headline,description,detail,stats;
+        final ProgressBar progress;
+        final ImageButton action;
+        BatchExportPanel(BatchExportTask job,int lessonCount,String format,boolean merge) {
+            sheet=createSheet("批量导出课件","共 "+lessonCount+" 节课堂 · "+format.toUpperCase(java.util.Locale.ROOT)+" · "+(merge?"合并为一个 ZIP":"逐个保存到目录"));
+            headline=text("0%",30,INK,true); headline.setGravity(Gravity.CENTER); sheet.panel.addView(headline); gap(sheet.panel,8);
+            description=text("正在准备批量导出…",13,INK,true); description.setGravity(Gravity.CENTER); sheet.panel.addView(description); gap(sheet.panel,6);
+            detail=text("",11,MUTED,false); detail.setGravity(Gravity.CENTER); sheet.panel.addView(detail); gap(sheet.panel,18);
+            progress=new ProgressBar(MainActivity.this,null,android.R.attr.progressBarStyleHorizontal); progress.setMax(100); progress.setProgressTintList(ColorStateList.valueOf(GREEN)); progress.setProgressBackgroundTintList(ColorStateList.valueOf(PALE)); sheet.panel.addView(progress,lp(-1,8)); gap(sheet.panel,12);
+            stats=text("已导出 0 份",11,MUTED,false); stats.setGravity(Gravity.CENTER); sheet.panel.addView(stats); gap(sheet.panel,18);
+            action=sheet.close; action.setOnClickListener(v -> { job.cancel(); sheet.dialog.cancel(); });
+            sheet.dialog.setCanceledOnTouchOutside(false); sheet.dialog.setOnCancelListener(d -> job.cancel()); showSheet(sheet);
+        }
+        void update(BatchSlideExporter.Progress p) {
+            progress.setProgress(p.percent);
+            headline.setText(getString(R.string.export_percent,p.percent));
+            String head="第 "+p.lessonIndex+"/"+p.lessonTotal+" 节 · "+p.currentLesson;
+            if(!p.currentDeck.isEmpty()) head+=" · "+p.currentDeck;
+            description.setText(head);
+            detail.setText(p.detail);
+            StringBuilder s=new StringBuilder("已导出 ").append(p.exportedDecks).append(" 份");
+            if(p.skippedLessons>0) s.append(" · 跳过 ").append(p.skippedLessons).append(" 节");
+            if(p.failedDecks>0) s.append(" · 失败 ").append(p.failedDecks).append(" 份");
+            stats.setText(s.toString());
+        }
+        void finish(boolean ok,boolean cancelled,String title,String subtitle,String extra) {
+            progress.setProgress(ok?100:0);
+            headline.setText(title);
+            description.setText(subtitle);
+            detail.setText(extra);
+            action.setEnabled(true); action.setContentDescription("关闭批量导出"); action.setOnClickListener(v -> sheet.dialog.dismiss());
+        }
+    }
+
+    private void toggleBatchSelectMode() {
+        batchSelectMode=!batchSelectMode;
+        if(!batchSelectMode) batchSelectedLessons.clear();
+        bindFeed();
+    }
+
+    private void toggleSelectAllFeedLessons() {
+        List<ActivityFeed.Entry> displayed=displayedActivities();
+        List<String> ids=new ArrayList<>();
+        for(ActivityFeed.Entry item:displayed) if(!item.lessonId().isEmpty()) ids.add(item.lessonId());
+        if(ids.isEmpty()) return;
+        boolean allSelected=true;
+        for(String id:ids) if(!batchSelectedLessons.contains(id)) { allSelected=false; break; }
+        if(allSelected) batchSelectedLessons.removeAll(ids);
+        else batchSelectedLessons.addAll(ids);
+        bindFeed();
+    }
+
+    private List<BatchSlideExporter.LessonItem> selectedBatchLessons() {
+        List<BatchSlideExporter.LessonItem> items=new ArrayList<>();
+        if(activityFeed==null||batchSelectedLessons.isEmpty()) return items;
+        java.util.Set<String> seen=new java.util.HashSet<>();
+        for(ActivityFeed.Entry entry:activityFeed.entries) {
+            String id=entry.lessonId();
+            if(!id.isEmpty()&&batchSelectedLessons.contains(id)&&seen.add(id)) items.add(BatchSlideExporter.LessonItem.from(entry));
+        }
+        return items;
+    }
+
+    private void openBatchExportOptions() {
+        if(user==null||api==null||api.isClosed()) { openLogin(); return; }
+        if(downloading||pendingFormat!=null||activeBatchExport!=null) { toast("已有保存任务，请先完成"); return; }
+        List<BatchSlideExporter.LessonItem> items=selectedBatchLessons();
+        if(items.isEmpty()) { toast("请先选择要导出的课堂"); return; }
+        final RainApi owner=api; final int account=accountEpoch;
+        Sheet sheet=createSheet("批量导出课件","已选 "+items.size()+" 节课堂，将自动读取各课堂的全部课件。");
+        sheet.panel.addView(text("1. 选择课件格式",12,INK,true)); gap(sheet.panel,8);
+        String[] fmtNames={"PPTX 演示文稿","ZIP 页面图片"},fmtDetails={"每个课件生成图片版 PPTX","每个课件保存为页面图片 ZIP"},formats={"pptx","zip"},fmtBadges={"PPTX","ZIP"};
+        final int[] selectedFmt={0}; LinearLayout[] fmtRows=new LinearLayout[2]; FrameLayout[] fmtRadios=new FrameLayout[2];
+        for(int i=0;i<2;i++) {
+            final int index=i; LinearLayout option=row(); option.setPadding(dp(12),dp(12),dp(12),dp(12)); option.setMinimumHeight(dp(72)); option.setFocusable(true);
+            TextView badge=text(fmtBadges[i],10,GREEN,true); badge.setGravity(Gravity.CENTER); badge.setBackground(bg(PALE,11,0)); option.addView(badge,lp(42,42));
+            LinearLayout content=column(); content.setPadding(dp(12),0,dp(8),0); content.addView(text(fmtNames[i],14,INK,true)); gap(content,4); content.addView(text(fmtDetails[i],11,MUTED,false)); option.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+            FrameLayout radio=new FrameLayout(this); option.addView(radio,lp(22,22)); fmtRadios[i]=radio; fmtRows[i]=option; sheet.panel.addView(option,lp(-1,-2)); gap(sheet.panel,8);
+            option.setOnClickListener(v -> { selectedFmt[0]=index; updateFormatRows(fmtRows,fmtRadios,index); });
+        }
+        updateFormatRows(fmtRows,fmtRadios,0); gap(sheet.panel,8);
+        sheet.panel.addView(text("2. 选择保存方式",12,INK,true)); gap(sheet.panel,8);
+        String[] modeNames={"合并为一个 ZIP","逐个保存到目录"},modeDetails={"所有导出的课件打包合并为单个 ZIP 压缩包","每份课件单独保存为独立文件到目标目录"},modeBadges={"合并","逐个"};
+        final int[] selectedMode={0}; LinearLayout[] modeRows=new LinearLayout[2]; FrameLayout[] modeRadios=new FrameLayout[2];
+        for(int i=0;i<2;i++) {
+            final int index=i; LinearLayout option=row(); option.setPadding(dp(12),dp(12),dp(12),dp(12)); option.setMinimumHeight(dp(72)); option.setFocusable(true);
+            TextView badge=text(modeBadges[i],10,GREEN,true); badge.setGravity(Gravity.CENTER); badge.setBackground(bg(PALE,11,0)); option.addView(badge,lp(42,42));
+            LinearLayout content=column(); content.setPadding(dp(12),0,dp(8),0); content.addView(text(modeNames[i],14,INK,true)); gap(content,4); content.addView(text(modeDetails[i],11,MUTED,false)); option.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+            FrameLayout radio=new FrameLayout(this); option.addView(radio,lp(22,22)); modeRadios[i]=radio; modeRows[i]=option; sheet.panel.addView(option,lp(-1,-2)); gap(sheet.panel,8);
+            option.setOnClickListener(v -> { selectedMode[0]=index; updateFormatRows(modeRows,modeRadios,index); });
+        }
+        updateFormatRows(modeRows,modeRadios,0); gap(sheet.panel,8);
+        sheet.panel.addView(text("默认保存路径："+DownloadSettings.displayPath(prefs),11,GREEN,true)); gap(sheet.panel,16);
+        sheet.panel.addView(button("开始导出（默认路径）",true,() -> {
+            sheet.dialog.dismiss();
+            if(account!=accountEpoch||api!=owner||owner==null||owner.isClosed()) { toast("账号已变更，请重新选择课堂"); return; }
+            startBatchExport(owner,account,items,formats[selectedFmt[0]],selectedMode[0]==0,null);
+        })); gap(sheet.panel,10);
+        sheet.panel.addView(button("选择指定目录并导出",false,() -> {
+            sheet.dialog.dismiss();
+            if(account!=accountEpoch||api!=owner||owner==null||owner.isClosed()) { toast("账号已变更，请重新选择课堂"); return; }
+            pendingBatchItems=items; pendingBatchFormat=formats[selectedFmt[0]]; pendingBatchMerge=selectedMode[0]==0; pendingBatchApi=owner; pendingBatchEpoch=account;
+            Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try { startActivityForResult(pick,PICK_BATCH_DIR); } catch(Exception e) { clearPendingBatch(); toast("未找到系统目录选择器"); }
+        })); showSheet(sheet);
+    }
+
+    private void clearPendingBatch() {
+        pendingBatchItems=null; pendingBatchFormat=null; pendingBatchApi=null; pendingBatchMerge=false;
+    }
+
+    private void startBatchExport(RainApi owner,int ownerEpoch,List<BatchSlideExporter.LessonItem> items,String format,boolean merge,Uri overrideTreeUri) {
+        if(downloading||pendingFormat!=null||activeBatchExport!=null) { toast("已有保存任务，请先完成"); return; }
+        downloading=true;
+        BatchExportTask job=new BatchExportTask(owner,ownerEpoch);
+        activeBatchExport=job;
+        BatchExportPanel panel=new BatchExportPanel(job,items.size(),format,merge);
+        job.panel=panel;
+        String destDirLabel=overrideTreeUri!=null?DownloadSettings.formatTreeLabel(overrideTreeUri):DownloadSettings.displayPath(prefs);
+        BatchSlideExporter.LessonSource source=new BatchSlideExporter.LessonSource() {
+            @Override public LessonReport report(String lessonId) throws Exception {
+                LessonReport cached=reports.get(lessonId);
+                if(cached!=null&&cached.detail!=null&&cached.detailError==null&&reportFresh(lessonId)) return cached;
+                JSONObject detail=owner.lessonDetail(lessonId);
+                JSONObject info=cached==null?null:cached.info; String infoError=cached==null?null:cached.infoError;
+                LessonReport fresh=new LessonReport(lessonId,info,detail,infoError,null);
+                ui.post(() -> { if(!isDestroyed()&&api==owner&&ownerEpoch==accountEpoch) acceptReport(lessonId,fresh); });
+                return fresh;
+            }
+            @Override public JSONObject presentation(String lessonId,String presentationId) throws Exception {
+                String key=lessonId+"|"+presentationId;
+                JSONObject cached=historyDecks.get(key);
+                if(cached!=null) return cached;
+                JSONObject fresh=owner.originalPresentation(lessonId,presentationId);
+                ui.post(() -> { if(!isDestroyed()&&api==owner&&ownerEpoch==accountEpoch) { historyDecks.put(key,fresh); deckAt.put(key,System.currentTimeMillis()); persistActivities(); } });
+                return fresh;
+            }
+            @Override public byte[] slideImage(JSONObject slide) throws Exception {
+                return owner.slideImage(slide,job);
+            }
+        };
+        work(() -> BatchSlideExporter.export(
+            this,
+            items,
+            format,
+            merge,
+            source,
+            (fileName,mime) -> DownloadSettings.openTarget(this,prefs,overrideTreeUri,fileName,mime),
+            p -> ui.post(() -> { if(!isDestroyed()&&activeBatchExport==job&&!job.getAsBoolean()) panel.update(p); }),
+            job
+        ),result -> {
+            downloading=false; activeBatchExport=null;
+            batchSelectMode=false; batchSelectedLessons.clear();
+            if(tab==1&&dynamicView==FEED) bindFeed();
+            String where=result.merged&&!result.savedPaths.isEmpty()?"已保存到 "+result.savedPaths.get(0):"已逐个保存到 "+destDirLabel;
+            if(!result.warnings.isEmpty()) {
+                int show=Math.min(3,result.warnings.size());
+                StringBuilder w=new StringBuilder(where).append("\n");
+                for(int i=0;i<show;i++) w.append("· ").append(result.warnings.get(i)).append(i+1<show?"\n":"");
+                if(result.warnings.size()>show) w.append("\n另有 ").append(result.warnings.size()-show).append(" 条提示");
+                where=w.toString();
+            }
+            panel.finish(true,false,"批量导出完成",result.summaryLine(),where);
+        },e -> {
+            downloading=false; activeBatchExport=null;
+            boolean cancelled=job.cancelled.get();
+            panel.finish(false,cancelled,cancelled?"已取消批量导出":"批量导出失败",cancelled?"批量导出任务已停止":error(e),cancelled?"未完成的文件已尝试清理":"可稍后重试或调整所选课堂");
+        });
+    }
+
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(request==PICK_QUIZ_IMAGES){java.util.function.Consumer<List<Uri>> done=pendingQuizImages;pendingQuizImages=null;if(done!=null&&result==RESULT_OK&&data!=null){java.util.LinkedHashSet<Uri> unique=new java.util.LinkedHashSet<>();if(data.getData()!=null)unique.add(data.getData());if(data.getClipData()!=null)for(int i=0;i<data.getClipData().getItemCount()&&unique.size()<=AnswerImage.MAX_COUNT;i++)unique.add(data.getClipData().getItemAt(i).getUri());done.accept(new ArrayList<>(unique));}return;}
+        if(request==PICK_DOWNLOAD_DIR) {
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null) {
+                DownloadSettings.saveTreeUri(this,prefs,data.getData(),data.getFlags());
+                if(refreshDownloadSettingsUi!=null) refreshDownloadSettingsUi.run();
+                if(tab==2&&!isDestroyed()) render();
+                toast("默认下载目录已设为 "+DownloadSettings.displayPath(prefs));
+            }
+            return;
+        }
+        if(request==PICK_BATCH_DIR) {
+            List<BatchSlideExporter.LessonItem> items=pendingBatchItems; String fmt=pendingBatchFormat; boolean merge=pendingBatchMerge; RainApi owner=pendingBatchApi; int epoch=pendingBatchEpoch;
+            clearPendingBatch();
+            if(result!=RESULT_OK||data==null||data.getData()==null||items==null||fmt==null) return;
+            if(owner==null||owner.isClosed()||epoch!=accountEpoch) { toast("账号已变更，请重新选择课堂"); return; }
+            Uri tree=data.getData();
+            DownloadSettings.persistTreePermission(this,tree,data.getFlags());
+            startBatchExport(owner,epoch,items,fmt,merge,tree);
+            return;
+        }
         if(request==SCAN_LESSON) { scannedLessonResult(result,data); return; }
         if(request==SAVE_IMAGE) { singleImageResult(result,data); return; } if(request!=SAVE) return;
         String format=pendingFormat; JSONObject p=exportPresentation; RainApi owner=pendingExportApi; int ownerEpoch=pendingExportEpoch; pendingFormat=null; exportPresentation=null; pendingExportApi=null;
@@ -2352,10 +2711,10 @@ public class MainActivity extends Activity {
         },ok -> { downloading=false; activeDownload=null; panel.finish(true,false,"课件已保存到所选位置"); },e -> { downloading=false; activeDownload=null; boolean cancelled=job.cancelled.get(); panel.finish(false,cancelled,cancelled?"保存任务已停止":error(e)); });
     }
 
-    @Override public void onBackPressed() { if(exitingForUpdate) return; if(pendingUpdate!=null&&pendingUpdate.required(BuildConfig.VERSION_CODE)) { showPendingUpdate(); return; } if(checkingCredentials&&cancelEntryLookup!=null) { cancelEntryLookup.run(); return; } if(tab==1&&dynamicView==HISTORY_READER) { dynamicView=DETAIL; render(); } else if(tab==1&&dynamicView!=FEED) showFeed(); else if(tab!=0) { tab=0; render(); } else super.onBackPressed(); }
+    @Override public void onBackPressed() { if(exitingForUpdate) return; if(pendingUpdate!=null&&pendingUpdate.required(BuildConfig.VERSION_CODE)) { showPendingUpdate(); return; } if(checkingCredentials&&cancelEntryLookup!=null) { cancelEntryLookup.run(); return; } if(tab==1&&dynamicView==HISTORY_READER) { dynamicView=DETAIL; render(); } else if(tab==1&&dynamicView!=FEED) showFeed(); else if(tab==1&&batchSelectMode) { batchSelectMode=false; batchSelectedLessons.clear(); bindFeed(); } else if(tab!=0) { tab=0; render(); } else super.onBackPressed(); }
     @Override protected void onStart() { super.onStart(); foreground=true; updateClassroomRetry(); if(quizDialog!=null) quizDialog.foreground(true); checkForUpdates(false); }
     @Override protected void onStop() { foreground=false; stopLocationSync();stopClassroomRetry(); if(quizDialog!=null) quizDialog.foreground(false); flushActivityCache(); super.onStop(); }
-    @Override protected void onDestroy() { if(aiSettingsDialog!=null) aiSettingsDialog.close(); foreground=false; stopClassroomRetry(); classroomConnectionRevision++; closeQuiz(); lessonQuiz=null; if(batchCheckin!=null) batchCheckin.close(); if(dynamicCredentialLookup!=null) dynamicCredentialLookup.set(true); if(cookieDialog!=null) cookieDialog.dismiss(); if(humanVerificationDialog!=null) humanVerificationDialog.dismiss(); if(loginDialog!=null) loginDialog.dismiss(); if(updateChecker!=null) updateChecker.close(); updateIo.shutdownNow(); if(updateDialog!=null) updateDialog.dismiss(); if(qrController!=null) qrController.close(); if(cancelEntryLookup!=null) cancelEntryLookup.run(); flushActivityCache(); feedIo.shutdown(); loginEpoch++; accountEpoch++; cancelLocationFlow(); if(fullDialog!=null) fullDialog.dismiss(); if(imageJob!=null) imageJob.cancel(); pendingImage=null; if(api!=null) api.cancel(); workers.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onDestroy() { if(aiSettingsDialog!=null) aiSettingsDialog.close(); foreground=false; stopClassroomRetry(); classroomConnectionRevision++; closeQuiz(); lessonQuiz=null; if(batchCheckin!=null) batchCheckin.close(); if(dynamicCredentialLookup!=null) dynamicCredentialLookup.set(true); if(cookieDialog!=null) cookieDialog.dismiss(); if(humanVerificationDialog!=null) humanVerificationDialog.dismiss(); if(loginDialog!=null) loginDialog.dismiss(); if(updateChecker!=null) updateChecker.close(); updateIo.shutdownNow(); if(updateDialog!=null) updateDialog.dismiss(); if(qrController!=null) qrController.close(); if(cancelEntryLookup!=null) cancelEntryLookup.run(); flushActivityCache(); feedIo.shutdown(); loginEpoch++; accountEpoch++; cancelLocationFlow(); if(fullDialog!=null) fullDialog.dismiss(); if(activeBatchExport!=null) activeBatchExport.cancel(); clearPendingBatch(); if(imageJob!=null) imageJob.cancel(); pendingImage=null; if(api!=null) api.cancel(); workers.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy(); }
     /** Consistent stroke icons, no font-dependent emoji or mismatched symbol baselines. */
     private static class Icon extends View {
         final int kind,color; final Paint paint=new Paint(3); final RectF rect=new RectF();
