@@ -2,15 +2,23 @@ package com.ykt.assistant;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Immutable data models and defensive parsers for Rain Classroom course details
- * (classroom metadata, 2D grouped classroom_logs activities, todos, and chapter progress).
+ * (classroom metadata, formatted end dates, 2D grouped activities, todos, and full chapter trees).
  */
 final class CourseDetailModels {
+    private static final Pattern ISO_DATE=Pattern.compile("^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})");
 
     static final class Summary {
         final String courseId;
@@ -144,6 +152,8 @@ final class CourseDetailModels {
             if(leafType==5) return "作业";
             if(leafType==8) return "课件";
             if(leafType==0) return "视频";
+            if(leafType==4) return "讨论";
+            if(leafType==6) return "图文";
             return "学习单元";
         }
     }
@@ -166,6 +176,60 @@ final class CourseDetailModels {
             if(!v.isEmpty()&&!"null".equalsIgnoreCase(v)) return v;
         }
         return "";
+    }
+
+    /** Formats Unix seconds/ms timestamps or ISO date strings into readable Chinese dates (never raw timestamps). */
+    static String formatDateValue(String raw) {
+        if(raw==null) return "";
+        String trimmed=raw.trim();
+        if(trimmed.isEmpty()||"0".equals(trimmed)||"null".equalsIgnoreCase(trimmed)) return "";
+        if(trimmed.matches("^-?\\d+$")) {
+            try {
+                long num=Long.parseLong(trimmed);
+                if(num<=0) return "";
+                long ms=num<10_000_000_000L?num*1000L:num;
+                return new SimpleDateFormat("yyyy年MM月dd日",Locale.CHINA).format(new Date(ms));
+            } catch(Exception ignored) {
+                return "";
+            }
+        }
+        Matcher m=ISO_DATE.matcher(trimmed);
+        if(m.find()) {
+            int month=Integer.parseInt(m.group(2));
+            int day=Integer.parseInt(m.group(3));
+            return String.format(Locale.CHINA,"%s年%02d月%02d日",m.group(1),month,day);
+        }
+        return trimmed;
+    }
+
+    static String extractEndTime(JSONObject clsData,JSONObject rawCourse) {
+        String[] keys={"class_end_text","end_time_str","class_end","end_time","end"};
+        for(String k:keys) {
+            String formatted=formatDateValue(optId(clsData,k));
+            if(!formatted.isEmpty()) return formatted;
+        }
+        for(String k:keys) {
+            String formatted=formatDateValue(optId(rawCourse,k));
+            if(!formatted.isEmpty()) return formatted;
+        }
+        return "";
+    }
+
+    /** Resolves classroom name preferring explicit classroom_name fields and avoiding duplicating courseName. */
+    static String resolveClassroomName(JSONObject rawCourse,JSONObject clsData,String courseName) {
+        String[] candidates={
+            optId(rawCourse,"classroom_name","classroomName"),
+            optId(clsData,"classroom_name","classroomName"),
+            clsData==null?"":optId(clsData.optJSONObject("classroom"),"name","classroom_name"),
+            optId(clsData,"name")
+        };
+        String fallback="";
+        for(String c:candidates) {
+            if(c==null||c.isEmpty()||"0".equals(c)) continue;
+            if(!c.equals(courseName)) return c;
+            if(fallback.isEmpty()) fallback=c;
+        }
+        return fallback;
     }
 
     static String extractCourseSign(JSONObject logsResp,JSONObject classroomResp,JSONObject rawCourse) {
@@ -227,12 +291,13 @@ final class CourseDetailModels {
             if(o==null) continue;
             String name=optId(o,"name","title");
             if(name.isEmpty()) name="未命名任务";
+            String deadline=formatDateValue(optId(o,"score_deadline","deadline"));
             out.add(new TodoItem(
                 name,
                 o.optInt("type",0),
                 optId(o,"leaf_id","leafId"),
                 optId(o,"leaf_type_id","leafTypeId"),
-                optId(o,"score_deadline","deadline"),
+                deadline,
                 optId(o,"score_deadline_left","deadline_left"),
                 o.optBoolean("is_expired",false),
                 o.optBoolean("is_score",false)
@@ -241,7 +306,10 @@ final class CourseDetailModels {
         return out;
     }
 
-    /** Merges course_chapter with mixed-type leaf_schedules (integer status or {status,done,total,score} object). */
+    /**
+     * Parses full chapter trees including flat section_leaf_list, nested leaf_list inside
+     * section_leaf_list groups, section_list -> leaf_list, and direct leaf_list, then merges leaf_schedules.
+     */
     static List<ChapterItem> parseChapters(JSONObject chapterResp,JSONObject scheduleResp) {
         List<ChapterItem> out=new ArrayList<>();
         JSONObject data=chapterResp==null?null:chapterResp.optJSONObject("data");
@@ -256,23 +324,42 @@ final class CourseDetailModels {
             String chapterName=optId(ch,"name","title");
             if(chapterName.isEmpty()) chapterName="第 "+(i+1)+" 章";
             List<LeafItem> leaves=new ArrayList<>();
-            JSONArray leafArr=ch.optJSONArray("section_leaf_list");
-            if(leafArr!=null) {
-                for(int j=0;j<leafArr.length();j++) {
-                    JSONObject leaf=leafArr.optJSONObject(j);
-                    if(leaf==null) continue;
-                    String leafId=optId(leaf,"id","leaf_id");
-                    String leafName=optId(leaf,"name","title");
-                    if(leafName.isEmpty()) leafName="未命名单元";
-                    int leafType=leaf.optInt("leaf_type",-1);
-                    boolean locked=leaf.optBoolean("is_locked",false);
-                    String[] progress=formatLeafProgress(leafSchedules,leafId,locked);
-                    leaves.add(new LeafItem(leafId,leafName,leafType,locked,progress[0],"1".equals(progress[1])));
-                }
-            }
+            Set<String> seenIds=new LinkedHashSet<>();
+
+            collectLeavesFromArray(ch.optJSONArray("section_leaf_list"),"",leafSchedules,leaves,seenIds);
+            collectLeavesFromArray(ch.optJSONArray("section_list"),"",leafSchedules,leaves,seenIds);
+            collectLeavesFromArray(ch.optJSONArray("leaf_list"),"",leafSchedules,leaves,seenIds);
+
             out.add(new ChapterItem(chapterName,leaves));
         }
         return out;
+    }
+
+    private static void collectLeavesFromArray(JSONArray arr,String sectionPrefix,JSONObject leafSchedules,List<LeafItem> out,Set<String> seenIds) {
+        if(arr==null) return;
+        for(int i=0;i<arr.length();i++) {
+            JSONObject node=arr.optJSONObject(i);
+            if(node==null) continue;
+            JSONArray nestedLeafList=node.optJSONArray("leaf_list");
+            JSONArray nestedSectionLeafList=node.optJSONArray("section_leaf_list");
+            boolean isGroup=(nestedLeafList!=null&&nestedLeafList.length()>0)||(nestedSectionLeafList!=null&&nestedSectionLeafList.length()>0);
+            if(isGroup) {
+                String groupName=optId(node,"name","title");
+                String nextPrefix=groupName.isEmpty()?sectionPrefix:(sectionPrefix.isEmpty()?groupName:sectionPrefix+" / "+groupName);
+                collectLeavesFromArray(nestedLeafList,nextPrefix,leafSchedules,out,seenIds);
+                collectLeavesFromArray(nestedSectionLeafList,nextPrefix,leafSchedules,out,seenIds);
+                continue;
+            }
+            String leafId=optId(node,"id","leaf_id");
+            if(!leafId.isEmpty()&&!seenIds.add(leafId)) continue;
+            String rawName=optId(node,"name","title");
+            if(rawName.isEmpty()) rawName="未命名单元";
+            String fullName=sectionPrefix.isEmpty()||rawName.equals(sectionPrefix)?rawName:sectionPrefix+" · "+rawName;
+            int leafType=node.optInt("leaf_type",-1);
+            boolean locked=node.optBoolean("is_locked",false);
+            String[] progress=formatLeafProgress(leafSchedules,leafId,locked);
+            out.add(new LeafItem(leafId,fullName,leafType,locked,progress[0],"1".equals(progress[1])));
+        }
     }
 
     private static String[] formatLeafProgress(JSONObject leafSchedules,String leafId,boolean locked) {
@@ -318,8 +405,7 @@ final class CourseDetailModels {
         if(courseName.isEmpty()) courseName=optId(clsData,"course_name","name");
         if(courseName.isEmpty()) courseName="未命名课程";
 
-        String classroomName=optId(clsData,"name","classroom_name");
-        if(classroomName.isEmpty()) classroomName=optId(rawCourse,"classroom_name","classroomName");
+        String classroomName=resolveClassroomName(rawCourse,clsData,courseName);
 
         String teacherName="";
         JSONObject teacher=rawCourse==null?null:rawCourse.optJSONObject("teacher");
@@ -335,7 +421,7 @@ final class CourseDetailModels {
         if(skuId.isEmpty()) skuId=optId(rawCourse,"sku_id","skuId");
 
         int studentsCount=clsData==null?0:clsData.optInt("students_count",clsData.optInt("student_count",0));
-        String classEndText=optId(clsData,"class_end_text","end_time_str","class_end");
+        String classEndText=extractEndTime(clsData,rawCourse);
         String studySchedule=optId(schedData,"study_schedule","schedule");
         int doneUnits=schedData==null?0:schedData.optInt("user_final_unit_count",0);
         int totalUnits=schedData==null?0:schedData.optInt("total_unit_count",0);

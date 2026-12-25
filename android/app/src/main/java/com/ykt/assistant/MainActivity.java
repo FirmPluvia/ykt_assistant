@@ -97,6 +97,7 @@ public class MainActivity extends Activity {
     private FeedViewRenderer.DetailHost feedDetailHost;
     private JSONObject user,presentation;
     private CourseCatalog catalog;
+    private CourseCatalog.Entry selectedCourse;
     private String courseError;
     private long courseUpdated;
     private String currentCourse="",connection="等待课堂连接",pendingFormat;
@@ -367,10 +368,13 @@ public class MainActivity extends Activity {
             @Override public Activity activity() { return MainActivity.this; }
             @Override public RainApi api() { return api; }
             @Override public int accountEpoch() { return accountEpoch; }
-            @Override public void showSheet(UiKit.Sheet sheet) { showUiSheet(sheet); }
+            @Override public void addBackLink(String label,Runnable action) { backLink(label,action); }
+            @Override public void onOpenCourseDetail(CourseCatalog.Entry entry) { selectedCourse=entry; tab=0; render(); }
+            @Override public void onCloseCourseDetail() { selectedCourse=null; if(courseDetailController!=null) courseDetailController.clear(); render(); }
+            @Override public void onCourseDetailUpdated() { if(tab==0&&selectedCourse!=null) render(); }
+            @Override public void onEnterLiveClass(CourseCatalog.Entry entry) { confirmCheckin(entry); }
             @Override public void toast(String message) { MainActivity.this.toast(message); }
             @Override public String error(Exception e) { return MainActivity.this.error(e); }
-            @Override public void onEnterLiveClass(CourseCatalog.Entry entry) { confirmCheckin(entry); }
             @Override public <T> void runBackground(CourseDetailController.Task<T> task,CourseDetailController.Done<T> done,CourseDetailController.Fail fail) { workBackground(task::get,done::accept,fail::accept); }
         });
     }
@@ -424,7 +428,7 @@ public class MainActivity extends Activity {
         }
         if(resetFeedScroll) clearFeedViews(); resetFeedScroll=false;
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false); contentScroll=scroll;
-        FrameLayout center=new FrameLayout(this); body=column(); body.setPadding(dp(20),dp(tab==1&&dynamicView!=FEED?8:28),dp(20),dp(24));
+        FrameLayout center=new FrameLayout(this); body=column(); body.setPadding(dp(20),dp((tab==1&&dynamicView!=FEED)||(tab==0&&selectedCourse!=null)?8:28),dp(20),dp(24));
         int width=Math.min(getResources().getDisplayMetrics().widthPixels,dp(720)); FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(width,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL); center.addView(body,p); scroll.addView(center); content.removeAllViews(); content.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         renderNavigation();
         if(tab==0) coursesPage(); else if(tab==1) dynamicsPage(); else accountPage();
@@ -442,7 +446,7 @@ public class MainActivity extends Activity {
             TextView label=text(labels[i],11,selected?GREEN:MUTED,selected); label.setGravity(Gravity.CENTER); item.addView(label,lp(-1,-2));
             nav.addView(item,new LinearLayout.LayoutParams(0,-1,1));
             item.setContentDescription(labels[i]); item.setFocusable(true);
-            item.setOnClickListener(v -> { if(target!=tab&&dynamicCredentialLookup!=null) dynamicCredentialLookup.set(true); if(target!=tab&&cancelEntryLookup!=null) cancelEntryLookup.run(); if(target==1) { tab=1; showFeed(); if(user!=null&&!loadingActivities) loadActivities(); } else if(tab!=target) { tab=target; render(); } });
+            item.setOnClickListener(v -> { if(target!=tab&&dynamicCredentialLookup!=null) dynamicCredentialLookup.set(true); if(target!=tab&&cancelEntryLookup!=null) cancelEntryLookup.run(); if(target==1) { tab=1; showFeed(); if(user!=null&&!loadingActivities) loadActivities(); } else if(target==0&&tab==0&&selectedCourse!=null) { selectedCourse=null; if(courseDetailController!=null) courseDetailController.clear(); render(); } else if(tab!=target) { tab=target; render(); } });
         }
     }
     private void courseFilters() {
@@ -458,6 +462,7 @@ public class MainActivity extends Activity {
         body.addView(segmented,lp(-1,52)); gap(body,12);
     }
     private void coursesPage() {
+        if(user!=null&&selectedCourse!=null) { courseDetailController.renderPage(body); return; }
         heading("YOUR LEARNING SPACE",user==null?"每一堂课，都从容开始":user.optString("name","同学")+"，上课见",user==null?"查看课堂，轻松签到，把重要的每一页留在身边。":"先上好这一堂课，再把知识留在身边。");
         if(user==null) {
             LinearLayout hero=column(); hero.setPadding(dp(24),dp(24),dp(24),dp(24)); hero.setBackground(bg(GREEN,24,0));
@@ -488,8 +493,10 @@ public class MainActivity extends Activity {
     private void courseCard(CourseCatalog.Entry item) {
         JSONObject c=item.course; boolean live=item.live!=null; LinearLayout card=compactCard(),top=row(),names=column(); top.setGravity(Gravity.TOP);
         FrameLayout tile=new FrameLayout(this); tile.setBackground(bg(PALE,12,0)); tile.addView(Icon(this,0,GREEN),new FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER)); LinearLayout.LayoutParams tileParams=lp(36,36); tileParams.rightMargin=dp(12); top.addView(tile,tileParams);
-        TextView title=text(c.optString("course_name","未命名课程"),16,INK,true); title.setMaxLines(2); title.setEllipsize(android.text.TextUtils.TruncateAt.END); names.addView(title);
-        JSONObject teacher=c.optJSONObject("teacher"); String teacherName=teacher==null?"":teacher.optString("name",""); String classroomName=CourseDetailModels.optId(c,"classroom_name","classroomName");
+        String courseName=c.optString("course_name","未命名课程");
+        TextView title=text(courseName,16,INK,true); title.setMaxLines(2); title.setEllipsize(android.text.TextUtils.TruncateAt.END); names.addView(title);
+        JSONObject teacher=c.optJSONObject("teacher"); String teacherName=teacher==null?"":teacher.optString("name",""); String classroomName=CourseDetailModels.resolveClassroomName(c,null,courseName);
+        if(classroomName.equals(courseName)) classroomName="";
         String subtitleText=!classroomName.isEmpty()&&!teacherName.isEmpty()?classroomName+" · "+teacherName:!classroomName.isEmpty()?classroomName:!teacherName.isEmpty()?teacherName:"教师待更新";
         gap(names,6); TextView teacherLabel=text(subtitleText,12,MUTED,false); teacherLabel.setSingleLine(true); teacherLabel.setEllipsize(android.text.TextUtils.TruncateAt.END); names.addView(teacherLabel);
         top.addView(names,new LinearLayout.LayoutParams(0,-2,1)); TextView state=pill(live?"正在上课":"暂未上课",live?GREEN:MUTED,live?PALE:BG); LinearLayout.LayoutParams badge=lp(-2,-2); badge.leftMargin=dp(10); top.addView(state,badge); card.addView(top);
@@ -1172,7 +1179,7 @@ public class MainActivity extends Activity {
         // Invalidate callbacks and persisted authentication before waiting for any background cleanup.
         if(aiSettingsDialog!=null) { aiSettingsDialog.close(); aiSettingsDialog=null; } stopClassroomRetry(); classroomFinished=false; classroomConnectionRevision++; closeQuiz(); lessonQuiz=null; accountEpoch++; loginEpoch++; lessonEpoch++; entryRevision++; checkingCredentials=false; busyCount=0;
         RainApi previous=api; api=null; vault.clear(); lessonCache.revoke(); activityStore.revoke(); feedIo.execute(activityStore::purgeRevoked); ui.removeCallbacks(saveActivityCache); activitySession=null; activityScope=""; activityCacheLoaded=false; activityTimeline=null; waitingActivityReport=null; reportAt.clear(); deckAt.clear(); historyDecks.clear(); clearFeedViews();
-        user=null; presentation=null; catalog=null; activityFeed=null; activityCourseFilter=""; activityTypeFilter=0; feedVisibleLimit=10; selectedActivity=null; selectedReport=null; historyPresentation=null; historySummary=null; reports.clear(); attendanceLoading.clear(); activityRevision++; reportTickets.clear(); historyRevision++; activityUpdated=0; activityError=null; historyError=null; dynamicView=FEED; loadingActivities=false; loadingReport=false; loadingHistory=false; loadingMore=false; pageError=null; activeDownload=null; courseError=null; courseUpdated=0; currentCourse=""; connection="等待课堂连接";
+        user=null; presentation=null; catalog=null; selectedCourse=null; if(courseDetailController!=null) courseDetailController.clear(); activityFeed=null; activityCourseFilter=""; activityTypeFilter=0; feedVisibleLimit=10; selectedActivity=null; selectedReport=null; historyPresentation=null; historySummary=null; reports.clear(); attendanceLoading.clear(); activityRevision++; reportTickets.clear(); historyRevision++; activityUpdated=0; activityError=null; historyError=null; dynamicView=FEED; loadingActivities=false; loadingReport=false; loadingHistory=false; loadingMore=false; pageError=null; activeDownload=null; courseError=null; courseUpdated=0; currentCourse=""; connection="等待课堂连接";
         fetchingPpt=false; joining=false; loadingCourses=false; locationSubmitting=false; downloading=false; onlyLive=false; page=0; tab=0;
         batchSelectMode=false; batchSelectedLessons.clear(); if(exportController!=null) exportController.cancelAndReset();
         bitmaps.evictAll(); if(slideReaderController!=null) slideReaderController.clearPrefetching();
@@ -1218,7 +1225,7 @@ public class MainActivity extends Activity {
     private void rememberAccount(JSONObject profile,RainApi client) throws Exception {
         String key=accounts.remember(prefs.getInt("service",0),profile,client.cookieSnapshot()); client.promoteSession(accounts.mirror(vault.session(),key)); client.rememberLogin(); accounts.active(key); if(accountManagerController!=null) accountManagerController.clearAddingAccountFrom(); else addingAccountFrom=null;
     }
-    private void loginSuccess(JSONObject profile,RainApi a) { try { a.rememberLogin(); rememberAccount(profile,a); } catch(Exception e) { retire(a); toast(error(e)); return; } api=a; user=profile; loginEpoch++; if(loginDialog!=null) loginDialog.dismiss(); tab=0; catalog=null; onlyLive=false; courseError=null; courseUpdated=0; render(); loadCourses(); if(a.storageWarning()!=null) toast(a.storageWarning()); else toast("登录成功，欢迎回来"); }
+    private void loginSuccess(JSONObject profile,RainApi a) { try { a.rememberLogin(); rememberAccount(profile,a); } catch(Exception e) { retire(a); toast(error(e)); return; } api=a; user=profile; loginEpoch++; if(loginDialog!=null) loginDialog.dismiss(); tab=0; catalog=null; selectedCourse=null; if(courseDetailController!=null) courseDetailController.clear(); onlyLive=false; courseError=null; courseUpdated=0; render(); loadCourses(); if(a.storageWarning()!=null) toast(a.storageWarning()); else toast("登录成功，欢迎回来"); }
     private boolean checkingLocation;
     private Dialog locationDialog;
     private MultiAccountLocations locationSyncJob;
@@ -1279,7 +1286,7 @@ public class MainActivity extends Activity {
         if(request==SAVE) { exportController.handleSaveResult(result,data); }
     }
 
-    @Override public void onBackPressed() { if(exitingForUpdate) return; if(pendingUpdate!=null&&pendingUpdate.required(BuildConfig.VERSION_CODE)) { showPendingUpdate(); return; } if(checkingCredentials&&cancelEntryLookup!=null) { cancelEntryLookup.run(); return; } if(tab==1&&dynamicView==HISTORY_READER) { dynamicView=DETAIL; render(); } else if(tab==1&&dynamicView!=FEED) showFeed(); else if(tab==1&&batchSelectMode) { batchSelectMode=false; batchSelectedLessons.clear(); bindFeed(); } else if(tab!=0) { tab=0; render(); } else super.onBackPressed(); }
+    @Override public void onBackPressed() { if(exitingForUpdate) return; if(pendingUpdate!=null&&pendingUpdate.required(BuildConfig.VERSION_CODE)) { showPendingUpdate(); return; } if(checkingCredentials&&cancelEntryLookup!=null) { cancelEntryLookup.run(); return; } if(tab==1&&dynamicView==HISTORY_READER) { dynamicView=DETAIL; render(); } else if(tab==1&&dynamicView!=FEED) showFeed(); else if(tab==1&&batchSelectMode) { batchSelectMode=false; batchSelectedLessons.clear(); bindFeed(); } else if(tab==0&&selectedCourse!=null) { selectedCourse=null; if(courseDetailController!=null) courseDetailController.clear(); render(); } else if(tab!=0) { tab=0; render(); } else super.onBackPressed(); }
     @Override protected void onStart() { super.onStart(); foreground=true; if(quizDialog!=null&&quizDialog.showing()) cancelBackgroundAutoSubmits(); updateClassroomRetry(); updateAutoSubmitKeepAlive(null); if(quizDialog!=null) quizDialog.foreground(true); checkForUpdates(false); }
     @Override protected void onStop() { foreground=false; stopLocationSync(); if(quizDialog!=null) quizDialog.foreground(false); if(lessonQuiz!=null) scheduleBackgroundAutoSubmit(lessonQuiz); updateClassroomRetry(); updateAutoSubmitKeepAlive(null); flushActivityCache(); super.onStop(); }
     @Override protected void onDestroy() { if(aiSettingsDialog!=null) aiSettingsDialog.close(); foreground=false; stopClassroomRetry(); classroomConnectionRevision++; closeQuiz(); lessonQuiz=null; if(accountManagerController!=null) accountManagerController.cancelBatchCheckin(); if(dynamicCredentialLookup!=null) dynamicCredentialLookup.set(true); if(humanVerificationDialog!=null) humanVerificationDialog.dismiss(); if(authController!=null) authController.closeAll(); if(updateController!=null) updateController.close(); if(cancelEntryLookup!=null) cancelEntryLookup.run(); flushActivityCache(); feedIo.shutdown(); loginEpoch++; accountEpoch++; cancelLocationFlow(); if(fullDialog!=null) fullDialog.dismiss(); if(exportController!=null) exportController.cancelAndReset(); if(api!=null) api.cancel(); if(slideReaderController!=null) slideReaderController.clearPrefetching(); ioPools.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy(); }
