@@ -90,6 +90,12 @@ final class LessonQuiz {
     long remainingMs(Question q) { return q.deadline<0?-1:Math.max(0,q.deadline-elapsed.getAsLong()); }
     long remaining(Question q) { return q.deadline<0?-1:Math.max(0,(q.deadline-elapsed.getAsLong()+999)/1000); }
     boolean canPrepare(Question q) { try { prepare(q); return true; } catch(Exception e) { return false; } }
+    boolean hasDraft(Question q) {
+        if(q==null||get(q.id)!=q||q.spec==null||!q.supported()||q.imageBusy) return false;
+        if(q.choice()) return !q.selected.isEmpty()&&q.selected.size()<=q.maximum();
+        if(q.type()==4) { int count=q.blankCount(); if(count<=0||count>100||q.fields.size()<count) return false; for(int i=0;i<count;i++) if(q.fields.get(i).trim().isEmpty()) return false; return true; }
+        return !q.text.trim().isEmpty()||!q.images.isEmpty();
+    }
     String status(Question q) {
         if(q.sending) return "正在提交…"; if(q.submitted) return "本机已提交成功"; if(!q.opened) return "尚未收到开放题目的通知";
         if(expired(q)) return q.eventTime>0?"答题时间已结束，可尝试补交":"答题时间已结束，缺少补交时间信息";

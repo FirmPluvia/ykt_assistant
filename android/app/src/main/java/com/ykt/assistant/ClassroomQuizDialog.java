@@ -200,7 +200,7 @@ final class ClassroomQuizDialog {
             cancelAutoSubmitBtn.setVisibility(View.VISIBLE);
         }else{
             AiSettings.Preview ai=new AiSettings(activity).preview();
-            if(ai.autoSubmit&&q!=null&&!q.opened&&!q.submitted&&quiz.canPrepare(q)){
+            if(ai.autoSubmit&&q!=null&&!q.opened&&!q.submitted&&quiz.hasDraft(q)){
                 autoSubmitBanner.setText("草稿已就绪，老师开放题目后将按设定延迟自动提交");
                 autoSubmitBanner.setVisibility(View.VISIBLE);
                 cancelAutoSubmitBtn.setVisibility(View.GONE);
