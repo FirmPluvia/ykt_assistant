@@ -26,6 +26,9 @@ public class AiSettingsTest {
         assertEquals(2,settings.presets().size());assertEquals(ds.id,updated.id);
         settings.applyPreset(updated.id,()->false);assertEquals("deepseek-reasoner",settings.read().model);assertEquals("ds-secret",settings.read().key);assertTrue(settings.read().includeImage);
         settings.deletePreset(gpt.id);assertEquals(1,settings.presets().size());
+        AiSettings.Preset claude=settings.savePreset("Claude",AiConfig.PROTOCOL_ANTHROPIC,"https://api.anthropic.com/v1","claude-sonnet-4-5","claude-key",true,false,"",()->false);
+        assertEquals(AiConfig.PROTOCOL_ANTHROPIC,claude.protocol);
+        settings.applyPreset(claude.id,()->false);assertEquals(AiConfig.PROTOCOL_ANTHROPIC,settings.read().protocol);assertEquals("https://api.anthropic.com/v1/messages",settings.read().endpoint.toString());assertEquals("claude-key",settings.read().key);
         settings.clear();assertTrue(settings.presets().isEmpty());
     }
 }

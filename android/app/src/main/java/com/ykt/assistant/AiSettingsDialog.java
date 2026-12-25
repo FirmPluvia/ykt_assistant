@@ -47,8 +47,13 @@ final class AiSettingsDialog {
     private CheckBox check(LinearLayout parent,String label,boolean checked){CheckBox v=new CheckBox(activity);v.setText(label);v.setTextSize(12);v.setTextColor(INK);v.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));v.setChecked(checked);v.setMinHeight(dp(44));parent.addView(v);return v;}
     private String presetButtonLabel(){int count=settings.presets().size();return count==0?"预设管理":"预设管理（"+count+"）";}
     void show(){
-        AiSettings.Preview state=settings.preview();dialog=new CardDialog(activity);LinearLayout root=panel();header(root,"AI 答题设置",dialog);gap(root,10);root.addView(text("兼容 OpenAI Chat Completions",12));gap(root,16);
-        EditText endpoint=field(root,"接口地址",state.endpoint,false);endpoint.setTag("ai-endpoint");endpoint.setHint("例如 https://api.openai.com/v1");
+        AiSettings.Preview state=settings.preview();dialog=new CardDialog(activity);LinearLayout root=panel();header(root,"AI 答题设置",dialog);gap(root,10);root.addView(text("支持 OpenAI、Responses、Anthropic、Gemini 与 Ollama 协议",12));gap(root,14);
+        final String[] selectedProtocol={state.protocol};
+        root.addView(text("接口协议",12));gap(root,6);
+        Button protocolBtn=button(AiConfig.protocolLabel(selectedProtocol[0]),false,()->{});protocolBtn.setTag("ai-protocol");protocolBtn.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);protocolBtn.setPadding(dp(14),0,dp(14),0);
+        root.addView(protocolBtn);gap(root,12);
+        EditText endpoint=field(root,"接口地址",state.endpoint,false);endpoint.setTag("ai-endpoint");endpoint.setHint(AiConfig.protocolHint(selectedProtocol[0]));
+        protocolBtn.setOnClickListener(v->showProtocolPicker(selectedProtocol,protocolBtn,endpoint));
         root.addView(text("模型名称",12));gap(root,6);
         LinearLayout modelRow=row();
         EditText model=new EditText(activity);model.setContentDescription("模型名称");model.setTextSize(13);model.setTextColor(INK);model.setHintTextColor(MUTED);model.setSingleLine(true);model.setBackground(bg(0xffffffff));model.setPadding(dp(12),dp(10),dp(12),dp(10));model.setSaveEnabled(false);model.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);model.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);model.setText(state.model);model.setTag("ai-model");model.setHint("例如 deepseek");
@@ -68,9 +73,9 @@ final class AiSettingsDialog {
         root.addView(presetRow);gap(root,10);
         Button save=button("保存 AI 配置",true,()->{});root.addView(save);gap(root,10);root.addView(button("清除 AI 配置",false,this::confirmClear));
         fetchModels.setOnClickListener(v->{
-            String address=endpoint.getText().toString(),secret=key.getText().toString(),approved=httpConsent.approval();
+            String proto=selectedProtocol[0],address=endpoint.getText().toString(),secret=key.getText().toString(),approved=httpConsent.approval();
             HttpUrl modelsUrl;
-            try{modelsUrl=AiConfig.modelsEndpoint(address,approved);AiConfig.validateKey(secret);}catch(IllegalArgumentException e){error.setText(e.getMessage());return;}
+            try{modelsUrl=AiConfig.modelsEndpoint(proto,address,approved);AiConfig.validateKey(secret);}catch(IllegalArgumentException e){error.setText(e.getMessage());return;}
             cancelFetch();fetchModels.setEnabled(false);error.setText("正在拉取模型列表…");
             String ua=UserAgent.current(activity.getSharedPreferences("native_preferences",0));
             workers.execute(()->{
@@ -78,7 +83,7 @@ final class AiSettingsDialog {
                 try{
                     String effectiveKey=secret.trim().isEmpty()?settings.readKey():secret.trim();
                     client=modelFactory.open(ua);activeFetch=client;
-                    models=client.listModels(modelsUrl,effectiveKey);
+                    models=client.listModels(proto,modelsUrl,effectiveKey);
                 }catch(Exception e){failure=e.getMessage()==null?"拉取模型失败":e.getMessage();}
                 finally{if(client!=null)client.close();if(activeFetch==client)activeFetch=null;}
                 List<String> found=models;String problem=failure;
@@ -91,14 +96,31 @@ final class AiSettingsDialog {
             });
         });
         savePreset.setOnClickListener(v->{
-            String address=endpoint.getText().toString(),name=model.getText().toString(),secret=key.getText().toString(),approved=httpConsent.approval();
+            String proto=selectedProtocol[0],address=endpoint.getText().toString(),name=model.getText().toString(),secret=key.getText().toString(),approved=httpConsent.approval();
             boolean attach=image.isChecked(),fill=auto.isChecked();
-            try{new AiConfig(address,name,secret,true,attach,fill,approved);}catch(IllegalArgumentException e){error.setText(e.getMessage());return;}
-            error.setText("");openSavePresetDialog(address,name,secret,attach,fill,approved,managePresets);
+            try{new AiConfig(proto,address,name,secret,true,attach,fill,approved);}catch(IllegalArgumentException e){error.setText(e.getMessage());return;}
+            error.setText("");openSavePresetDialog(proto,address,name,secret,attach,fill,approved,managePresets);
         });
         managePresets.setOnClickListener(v->{error.setText("");openPresetsDialog(managePresets);});
-        save.setOnClickListener(v->{String address=endpoint.getText().toString(),name=model.getText().toString(),secret=key.getText().toString();boolean clearKey=false,jsonMode=true,attach=image.isChecked(),fill=auto.isChecked();String approved=httpConsent.approval();try{new AiConfig(address,name,secret,jsonMode,attach,fill,approved);}catch(IllegalArgumentException e){error.setText(e.getMessage());return;}dialog.setCancelable(false);save.setEnabled(false);http.setEnabled(false);endpoint.setEnabled(false);fetchModels.setEnabled(false);error.setText("正在加密保存…");workers.execute(()->{String failure=null;try{settings.save(address,name,secret,clearKey,jsonMode,attach,fill,approved,()->activity.isDestroyed()||activity.isFinishing());}catch(Exception e){failure=e.getMessage();}String result=failure;ui.post(()->{if(!dialog.isShowing()||activity.isDestroyed())return;dialog.setCancelable(true);save.setEnabled(true);http.setEnabled(true);endpoint.setEnabled(true);fetchModels.setEnabled(true);if(result==null){dialog.dismiss();saved.run();}else error.setText(result);});});});
+        save.setOnClickListener(v->{String proto=selectedProtocol[0],address=endpoint.getText().toString(),name=model.getText().toString(),secret=key.getText().toString();boolean clearKey=false,jsonMode=true,attach=image.isChecked(),fill=auto.isChecked();String approved=httpConsent.approval();try{new AiConfig(proto,address,name,secret,jsonMode,attach,fill,approved);}catch(IllegalArgumentException e){error.setText(e.getMessage());return;}dialog.setCancelable(false);save.setEnabled(false);http.setEnabled(false);endpoint.setEnabled(false);fetchModels.setEnabled(false);protocolBtn.setEnabled(false);error.setText("正在加密保存…");workers.execute(()->{String failure=null;try{settings.save(proto,address,name,secret,clearKey,jsonMode,attach,fill,approved,()->activity.isDestroyed()||activity.isFinishing());}catch(Exception e){failure=e.getMessage();}String result=failure;ui.post(()->{if(!dialog.isShowing()||activity.isDestroyed())return;dialog.setCancelable(true);save.setEnabled(true);http.setEnabled(true);endpoint.setEnabled(true);fetchModels.setEnabled(true);protocolBtn.setEnabled(true);if(result==null){dialog.dismiss();saved.run();}else error.setText(result);});});});
         dialog.setOnDismissListener(d->{cancelFetch();httpConsent.close();key.setText("");if(child!=null)child.dismiss();});show(dialog,root);
+    }
+    private void showProtocolPicker(String[] selectedProtocol,Button protocolBtn,EditText endpoint){
+        if(child!=null)child.dismiss();
+        child=new CardDialog(activity);Dialog owner=child;LinearLayout root=panel();header(root,"选择接口协议",owner);gap(root,12);
+        for(String p:AiConfig.PROTOCOLS){
+            boolean current=p.equals(selectedProtocol[0]);
+            Button b=button(AiConfig.protocolLabel(p),current,()->{
+                selectedProtocol[0]=p;
+                protocolBtn.setText(AiConfig.protocolLabel(p));
+                endpoint.setHint(AiConfig.protocolHint(p));
+                owner.dismiss();
+            });
+            b.setTag("ai-protocol-option:"+p);
+            b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setPadding(dp(14),0,dp(14),0);
+            root.addView(b);gap(root,8);
+        }
+        show(owner,root);
     }
     private void showModelPicker(List<String> models,EditText target){
         if(child!=null)child.dismiss();
@@ -121,11 +143,11 @@ final class AiSettingsDialog {
         filter.addTextChangedListener(new TextWatcher(){@Override public void beforeTextChanged(CharSequence s,int st,int c,int a){}@Override public void onTextChanged(CharSequence s,int st,int b,int c){renderList.run();}@Override public void afterTextChanged(Editable s){}});
         renderList.run();show(owner,root);
     }
-    private void openSavePresetDialog(String address,String modelName,String secret,boolean includeImage,boolean autoFill,String approved,Button managePresets){
+    private void openSavePresetDialog(String protocol,String address,String modelName,String secret,boolean includeImage,boolean autoFill,String approved,Button managePresets){
         if(child!=null)child.dismiss();
         child=new CardDialog(activity);Dialog owner=child;LinearLayout root=panel();header(root,"保存为预设",owner);gap(root,10);
         root.addView(text("同名预设将被覆盖；若 API Key 留空则沿用当前已保存的 Key。",12));gap(root,12);
-        EditText nameInput=field(root,"预设名称",modelName,false);nameInput.setTag("ai-preset-name");nameInput.setHint("例如 DeepSeek / GPT-4o");
+        EditText nameInput=field(root,"预设名称",modelName,false);nameInput.setTag("ai-preset-name");nameInput.setHint("例如 DeepSeek / Claude / Gemini");
         TextView err=text("",12);err.setTextColor(0xffa35445);root.addView(err);gap(root,10);
         Button confirm=button("确认保存预设",true,()->{});root.addView(confirm);
         confirm.setOnClickListener(v->{
@@ -134,7 +156,7 @@ final class AiSettingsDialog {
             confirm.setEnabled(false);err.setText("正在保存预设…");
             workers.execute(()->{
                 String failure=null;
-                try{settings.savePreset(presetName,address,modelName,secret,includeImage,autoFill,approved,()->activity.isDestroyed()||activity.isFinishing());}catch(Exception e){failure=e.getMessage();}
+                try{settings.savePreset(presetName,protocol,address,modelName,secret,includeImage,autoFill,approved,()->activity.isDestroyed()||activity.isFinishing());}catch(Exception e){failure=e.getMessage();}
                 String problem=failure;
                 ui.post(()->{
                     if(!owner.isShowing()||activity.isDestroyed())return;

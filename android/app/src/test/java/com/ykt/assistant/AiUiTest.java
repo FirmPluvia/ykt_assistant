@@ -116,4 +116,18 @@ public class AiUiTest {
         View del=root().findViewWithTag("ai-preset-delete:deepseek-chat");assertNotNull(del);del.performClick();ShadowLooper.idleMainLooper();
         assertTrue(settings.presets().isEmpty());
     }
+    @Test public void protocolPickerUpdatesEndpointResolutionAndPersists()throws Exception {
+        AiSettings settings=new AiSettings(activity);
+        AtomicBoolean savedFlag=new AtomicBoolean();
+        settingsDialog=new AiSettingsDialog(activity,settings,worker,()->savedFlag.set(true));
+        settingsDialog.show();
+        View protoBtn=root().findViewWithTag("ai-protocol");assertNotNull(protoBtn);protoBtn.performClick();ShadowLooper.idleMainLooper();
+        View geminiOpt=root().findViewWithTag("ai-protocol-option:gemini");assertNotNull(geminiOpt);geminiOpt.performClick();ShadowLooper.idleMainLooper();
+        ((EditText)root().findViewWithTag("ai-endpoint")).setText("https://generativelanguage.googleapis.com/v1beta");
+        ((EditText)root().findViewWithTag("ai-model")).setText("gemini-2.5-flash");
+        click("保存 AI 配置");
+        waitFor(savedFlag::get);
+        assertEquals(AiConfig.PROTOCOL_GEMINI,settings.read().protocol);
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",settings.read().endpoint.toString());
+    }
 }

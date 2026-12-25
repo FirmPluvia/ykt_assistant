@@ -1,13 +1,21 @@
 # AI 答题辅助
 
-在“我的 → 高级服务 → 配置 AI”填写兼容 OpenAI Chat Completions 的接口地址、模型名称与 API Key。可填写 Base URL（例如 `https://example.com/v1`）或完整 `/chat/completions` 地址；默认使用 HTTPS。若服务仅支持 HTTP，填写地址后打开「允许 HTTP」并确认。授权只用于确认的主机和端口，API Key、题目和所附图片会以明文传输。URL 仍不接受账号密码、查询参数与片段。Key 可留空以使用无需认证的接口，已有 Key 时输入框保持空白，保存空白表示保留原 Key，可通过“清除 AI 配置”一起删除。
+在“我的 → 高级服务 → 配置 AI”选择接口协议并填写接口地址、模型名称与 API Key。现支持五种协议：
+
+- **OpenAI Chat Completions**（默认）：支持 Base URL 或 `/chat/completions`，`Authorization: Bearer`，模型列表 `/models`。
+- **OpenAI Responses API**：支持 Base URL 或 `/responses`，`Authorization: Bearer`，模型列表 `/models`。
+- **Anthropic Messages (Claude)**：支持 Base URL 或 `/messages`，`x-api-key` + `anthropic-version: 2023-06-01`，模型列表 `/models`。
+- **Google Gemini API**：支持 Base URL 或 `:generateContent`，`x-goog-api-key`（不拼接到 URL 查询参数），自动过滤思维链 `thought` 片段，模型列表 `/models`（自动去除 `models/` 前缀）。
+- **Ollama 原生接口**：支持 Base URL 或 `/api/chat`，模型列表 `/api/tags`。
+
+默认使用 HTTPS。若服务仅支持 HTTP，填写地址后打开「允许 HTTP」并确认。授权只用于确认的主机和端口，API Key、题目和所附图片会以明文传输。URL 仍不接受账号密码、查询参数与片段。Key 可留空以使用无需认证的接口，已有 Key 时输入框保持空白，保存空白表示保留原 Key，可通过“清除 AI 配置”一起删除。
 
 Key 使用 Android Keystore 的 AES-GCM 加密后写入内部私有 SharedPreferences，其他配置明文保存，不与雨课堂账号绑定。退出雨课堂不会清除 AI 配置；可在设置中单独清除。真实设备 Keystore 与第三方接口需自行验证。
 
 ## 拉取模型与配置预设
 
 - **拉取模型**：填写接口地址（及可选 API Key，留空时自动复用本机已保存的 Key）后点击“拉取模型”，客户端向对应 `/models` 接口发起独立 GET 请求（自动将 `/chat/completions` 或 Base URL 规范化为 `/models`），解析并按名称排序展示模型列表，支持关键词筛选并一键填入模型名称。
-- **保存预设**：点击“保存为预设”可将当前接口地址、模型名称、HTTP 授权、API Key（同样经 Android Keystore AES-GCM 加密）以及图片/自动填入选项保存为命名预设（最多 20 个，同名覆盖）；在“预设管理”中可一键切换应用或删除预设。清除 AI 配置时会一并清除所有预设与已保存 Key。
+- **保存预设**：点击“保存为预设”可将当前接口协议、接口地址、模型名称、HTTP 授权、API Key（同样经 Android Keystore AES-GCM 加密）以及图片/自动填入选项保存为命名预设（最多 20 个，同名覆盖）；在“预设管理”中可一键切换应用或删除预设。清除 AI 配置时会一并清除所有预设与已保存 Key。
 
 ## 使用
 

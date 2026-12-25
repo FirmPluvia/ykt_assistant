@@ -22,4 +22,49 @@ public class AiClientTest {
     @Test public void modelsEndpointNormalizesChatCompletionsAndBaseUrl(){assertEquals("https://api.openai.com/v1/models",AiConfig.modelsEndpoint("https://api.openai.com/v1","").toString());assertEquals("https://api.openai.com/v1/models",AiConfig.modelsEndpoint("https://api.openai.com/v1/chat/completions","").toString());assertEquals("https://api.deepseek.com/v1/models",AiConfig.modelsEndpoint("https://api.deepseek.com","").toString());assertEquals("https://api.example.com/v1/models",AiConfig.modelsEndpoint("https://api.example.com/v1/models","").toString());}
     @Test public void listModelsParsesSortsDeduplicatesAndIsolatesHeaders()throws Exception{AiClient client=new AiClient("Chosen-UA",new OkHttpClient.Builder().addInterceptor(chain->{Request r=chain.request();assertEquals("GET",r.method());assertEquals("https://ai.example/v1/models",r.url().toString());assertEquals("Bearer local-test-key",r.header("Authorization"));assertEquals("Chosen-UA",r.header("User-Agent"));assertNull(r.header("Cookie"));return response(r,200,"{\"data\":[{\"id\":\"gpt-4o\"},{\"id\":\"deepseek-chat\"},{\"id\":\"gpt-4o\"}]}");}));assertEquals(java.util.Arrays.asList("deepseek-chat","gpt-4o"),client.listModels(AiConfig.modelsEndpoint("https://ai.example/v1",""),"local-test-key"));client.close();}
     @Test public void listModelsErrorsDoNotLeakKey(){for(int code:new int[]{401,404}){AiClient client=new AiClient("UA",new OkHttpClient.Builder().addInterceptor(chain->response(chain.request(),code,"local-test-key secret")));try{client.listModels(AiConfig.modelsEndpoint("https://ai.example/v1",""),"local-test-key");fail();}catch(Exception e){assertFalse(e.getMessage().contains("local-test-key"));}client.close();}}
+    @Test public void multiProtocolEndpointsAndRequestsWork()throws Exception{
+        AiQuestion q=question();String ans=result(q);
+        // OpenAI Responses
+        AiConfig respCfg=new AiConfig(AiConfig.PROTOCOL_OPENAI_RESPONSES,"https://api.openai.com/v1","gpt-4.1","rk",true,false,false,"");
+        assertEquals("https://api.openai.com/v1/responses",respCfg.endpoint.toString());
+        assertEquals("https://api.openai.com/v1/models",AiConfig.modelsEndpoint(AiConfig.PROTOCOL_OPENAI_RESPONSES,"https://api.openai.com/v1/responses","").toString());
+        AiClient respClient=new AiClient(respCfg,"UA",new OkHttpClient.Builder().addInterceptor(chain->{
+            assertEquals("Bearer rk",chain.request().header("Authorization"));
+            try{return response(chain.request(),200,RainApi.object("status","completed","output",new JSONArray().put(RainApi.object("type","message","content",new JSONArray().put(RainApi.object("type","output_text","text",ans))))).toString());}catch(Exception e){throw new java.io.IOException(e);}
+        }));
+        assertTrue(respClient.analyze(q,null).answered());respClient.close();
+
+        // Anthropic Messages
+        AiConfig claudeCfg=new AiConfig(AiConfig.PROTOCOL_ANTHROPIC,"https://api.anthropic.com/v1","claude-sonnet-4-5","ak",true,true,false,"");
+        assertEquals("https://api.anthropic.com/v1/messages",claudeCfg.endpoint.toString());
+        assertEquals("https://api.anthropic.com/v1/models",AiConfig.modelsEndpoint(AiConfig.PROTOCOL_ANTHROPIC,"https://api.anthropic.com/v1/messages","").toString());
+        AiClient claudeClient=new AiClient(claudeCfg,"UA",new OkHttpClient.Builder().addInterceptor(chain->{
+            assertEquals("ak",chain.request().header("x-api-key"));assertEquals("2023-06-01",chain.request().header("anthropic-version"));assertNull(chain.request().header("Authorization"));
+            try{return response(chain.request(),200,RainApi.object("stop_reason","end_turn","content",new JSONArray().put(RainApi.object("type","text","text",ans))).toString());}catch(Exception e){throw new java.io.IOException(e);}
+        }));
+        assertTrue(claudeClient.analyze(q,new byte[]{1,2}).answered());claudeClient.close();
+
+        // Google Gemini
+        AiConfig gemCfg=new AiConfig(AiConfig.PROTOCOL_GEMINI,"https://generativelanguage.googleapis.com/v1beta","gemini-2.5-flash","gk",true,true,false,"");
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",gemCfg.endpoint.toString());
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models",AiConfig.modelsEndpoint(AiConfig.PROTOCOL_GEMINI,gemCfg.endpoint.toString(),"").toString());
+        AiClient gemClient=new AiClient(gemCfg,"UA",new OkHttpClient.Builder().addInterceptor(chain->{
+            assertEquals("gk",chain.request().header("x-goog-api-key"));assertNull(chain.request().header("Authorization"));
+            try{return response(chain.request(),200,RainApi.object("candidates",new JSONArray().put(RainApi.object("finishReason","STOP","content",RainApi.object("parts",new JSONArray().put(RainApi.object("thought",true,"text","thinking")).put(RainApi.object("text",ans)))))).toString());}catch(Exception e){throw new java.io.IOException(e);}
+        }));
+        assertTrue(gemClient.analyze(q,new byte[]{1,2}).answered());gemClient.close();
+        AiClient gemModels=new AiClient("UA",new OkHttpClient.Builder().addInterceptor(chain->{assertEquals("gk",chain.request().header("x-goog-api-key"));return response(chain.request(),200,"{\"models\":[{\"name\":\"models/gemini-2.5-flash\"}]}");}));
+        assertEquals(java.util.Collections.singletonList("gemini-2.5-flash"),gemModels.listModels(AiConfig.PROTOCOL_GEMINI,AiConfig.modelsEndpoint(AiConfig.PROTOCOL_GEMINI,"https://generativelanguage.googleapis.com/v1beta",""),"gk"));gemModels.close();
+
+        // Ollama Native
+        AiConfig olCfg=new AiConfig(AiConfig.PROTOCOL_OLLAMA,"http://127.0.0.1:11434","qwen2.5","",true,false,false,"http://127.0.0.1:11434/");
+        assertEquals("http://127.0.0.1:11434/api/chat",olCfg.endpoint.toString());
+        assertEquals("http://127.0.0.1:11434/api/tags",AiConfig.modelsEndpoint(AiConfig.PROTOCOL_OLLAMA,"http://127.0.0.1:11434","http://127.0.0.1:11434/").toString());
+        AiClient olClient=new AiClient(olCfg,"UA",new OkHttpClient.Builder().addInterceptor(chain->{
+            try{return response(chain.request(),200,RainApi.object("done_reason","stop","message",RainApi.object("role","assistant","content",ans)).toString());}catch(Exception e){throw new java.io.IOException(e);}
+        }));
+        assertTrue(olClient.analyze(q,null).answered());olClient.close();
+        AiClient olModels=new AiClient("UA",new OkHttpClient.Builder().addInterceptor(chain->response(chain.request(),200,"{\"models\":[{\"name\":\"qwen2.5:7b\"}]}")));
+        assertEquals(java.util.Collections.singletonList("qwen2.5:7b"),olModels.listModels(AiConfig.PROTOCOL_OLLAMA,AiConfig.modelsEndpoint(AiConfig.PROTOCOL_OLLAMA,"http://127.0.0.1:11434","http://127.0.0.1:11434/"),""));olModels.close();
+    }
 }
