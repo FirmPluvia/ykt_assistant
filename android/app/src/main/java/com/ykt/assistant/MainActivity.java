@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private int classroomConnectionRevision;
     private LessonQuiz lessonQuiz;
     private ClassroomQuizDialog quizDialog;
+    private final java.util.Map<String,Runnable> backgroundAutoSubmits=new java.util.HashMap<>();
     private AiSettingsDialog aiSettingsDialog;
     private Button quizEntry;
     private QrLoginController qrController;
@@ -1094,9 +1095,42 @@ public class MainActivity extends Activity {
     private java.util.function.Consumer<List<Uri>> pendingQuizImages;
     private static final int PICK_QUIZ_IMAGES=3971;
     private void pickQuizImages(java.util.function.Consumer<List<Uri>> done){pendingQuizImages=done;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.setType("image/*");pick.addCategory(Intent.CATEGORY_OPENABLE);pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);try{startActivityForResult(pick,PICK_QUIZ_IMAGES);}catch(Exception e){pendingQuizImages=null;toast("未找到系统图片选择器");}}
-    private void closeQuiz() {pendingQuizImages=null; if(quizDialog!=null) quizDialog.close(); quizDialog=null; }
+    private void cancelBackgroundAutoSubmits() { for(Runnable r:backgroundAutoSubmits.values()) ui.removeCallbacks(r); backgroundAutoSubmits.clear(); }
+    private void scheduleBackgroundAutoSubmit(LessonQuiz quiz) {
+        if(quiz==null||!foreground||api==null||api.isClosed()||isDestroyed()||isFinishing()) return;
+        AiSettings.Preview ai=new AiSettings(this).preview();
+        if(!ai.autoSubmit) return;
+        RainApi owner=api; int epoch=accountEpoch;
+        for(LessonQuiz.Question q:quiz.all()){
+            if(!q.opened||q.submitted||q.sending||q.imageBusy||quiz.expired(q)||q.autoSubmitCancelledRound==q.round||!quiz.canPrepare(q)) continue;
+            String key=q.id+"|"+q.round;
+            if(backgroundAutoSubmits.containsKey(key)) continue;
+            long delayMs=AiSettings.computeAutoSubmitDelayMs(ai.autoSubmitMode,ai.autoSubmitSeconds,ai.autoSubmitPercent,q.limitMs,quiz.remainingMs(q));
+            long sec=(delayMs+999)/1000;
+            toast(sec>0?"题目已开放，将在 "+sec+" 秒后自动提交":"题目已开放，正在自动提交");
+            Runnable task=()->{
+                backgroundAutoSubmits.remove(key);
+                if(isDestroyed()||isFinishing()||api!=owner||owner.isClosed()||epoch!=accountEpoch||lessonQuiz!=quiz) return;
+                if(quizDialog!=null&&quizDialog.showing()) return;
+                if(!q.opened||q.submitted||q.sending||q.imageBusy||quiz.expired(q)||q.autoSubmitCancelledRound==q.round) return;
+                try{
+                    LessonQuiz.Submission sub=quiz.prepare(q);
+                    quiz.begin(sub);
+                    workers.execute(()->{
+                        String failure=null;
+                        try{ owner.submitAnswer(sub); }catch(Exception ex){ failure=error(ex); }
+                        String err=failure;
+                        ui.post(()->{ quiz.complete(sub,err); if(!isDestroyed()&&epoch==accountEpoch&&lessonQuiz==quiz){ updateQuizEntry(); if(quizDialog!=null) quizDialog.changed(); toast(err==null?"已自动提交课堂答案":"自动提交失败："+err); } });
+                    });
+                }catch(Exception ignored){}
+            };
+            backgroundAutoSubmits.put(key,task);
+            ui.postDelayed(task,delayMs);
+        }
+    }
+    private void closeQuiz() {cancelBackgroundAutoSubmits(); pendingQuizImages=null; if(quizDialog!=null) quizDialog.close(); quizDialog=null; }
     private void openClassroomQuiz() {
-        if(!hasLesson()) { toast("请先进入课堂"); return; } if(quizDialog!=null&&quizDialog.showing()) return;
+        if(!hasLesson()) { toast("请先进入课堂"); return; } if(quizDialog!=null&&quizDialog.showing()) return; cancelBackgroundAutoSubmits();
         RainApi owner=api; int epoch=accountEpoch; LessonQuiz quiz=ensureQuiz(); if(quiz==null) return;
         try { if(presentation!=null) quiz.deck(presentation.optString("id"),presentation); } catch(Exception e) { toast(error(e)); }
         if(quiz.all().isEmpty()){toast("当前课堂未收到任何题目");return;}
@@ -1115,7 +1149,7 @@ public class MainActivity extends Activity {
         try { a.connect(e -> ui.post(() -> {
             if(isDestroyed()||epoch!=accountEpoch||api!=a||lesson!=lessonEpoch||attempt!=classroomConnectionRevision||joining) return;
             String op=e.optString("op");
-            LessonQuiz quiz=ensureQuiz(); if(quiz!=null) { boolean changed=quiz.ingest(e); updateQuizEntry(); if(quizDialog!=null) quizDialog.changed(); if(changed&&op.equals("unlockproblem")&&(quizDialog==null||!quizDialog.showing())) toast("老师已开放课堂题目，可在课堂答题中作答"); }
+            LessonQuiz quiz=ensureQuiz(); if(quiz!=null) { boolean changed=quiz.ingest(e); updateQuizEntry(); if(quizDialog!=null) quizDialog.changed(); if(changed&&(quizDialog==null||!quizDialog.showing())){ scheduleBackgroundAutoSubmit(quiz); if(op.equals("unlockproblem")&&backgroundAutoSubmits.isEmpty()) toast("老师已开放课堂题目，可在课堂答题中作答"); } }
             if(op.equals("connection")) { String state=e.optString("state"); connection=state.equals("credentials-expired")?"课堂凭证已失效，请返回首页重新进入":state.equals("connected")?"●  课堂已连接":state.equals("closed")?"连接已断开，将每 5 秒重试":"连接失败，将每 5 秒重试"; }
             else connection=e.optBoolean("finished")?"本次课堂已结束 · 课件仍可阅读":"●  课堂已连接 · 实时更新中";
             if(e.optBoolean("finished")) classroomFinished=true; updateClassroomRetry();

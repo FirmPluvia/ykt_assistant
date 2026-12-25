@@ -130,4 +130,34 @@ public class AiUiTest {
         assertEquals(AiConfig.PROTOCOL_GEMINI,settings.read().protocol);
         assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",settings.read().endpoint.toString());
     }
+    @Test public void unopenedQuestionCanBePreAnalyzedAndAutoSubmitsWhenUnlocked()throws Exception {
+        JSONObject preSpec=RainApi.object("problemId","pre","problemType",1,"body","未开放题目","options",new JSONArray("[{\"key\":\"A\",\"value\":\"甲\"},{\"key\":\"B\",\"value\":\"乙\"}]"));
+        quiz.deck("pres2",RainApi.object("slides",new JSONArray().put(RainApi.object("problem",preSpec))));
+        LessonQuiz.Question pre=quiz.get("pre");assertFalse(pre.opened);
+        configure(true);new AiSettings(activity).saveAutoSubmit(true,AiSettings.AUTO_DELAY_FIXED,0,50);
+        sheet=new ClassroomQuizDialog(activity,api,quiz,worker,current::get);
+        sheet.setAiFactory((config,ua)->new AiClient(config,ua,new OkHttpClient.Builder().addInterceptor(chain->{Buffer buffer=new Buffer();chain.request().body().writeTo(buffer);try{JSONObject request=new JSONObject(buffer.readUtf8());JSONObject question=new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));JSONObject answer=RainApi.object("schema_version",1,"question_token",question.getString("question_token"),"problem_type",1,"status","answered","answer",RainApi.object("option_keys",new JSONArray().put("B"),"blank_values",new JSONArray(),"text",""),"explanation","提前分析","confidence",.9);String body=RainApi.object("choices",new JSONArray().put(RainApi.object("finish_reason","stop","message",RainApi.object("content",answer.toString())))).toString();return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(ResponseBody.create(body,MediaType.get("application/json"))).build();}catch(Exception e){throw new java.io.IOException(e);}})));
+        sheet.show("pre");ShadowLooper.idleMainLooper();
+        click("AI 分析");
+        waitFor(()->find("已自动填入，尚未提交")!=null);
+        assertEquals(java.util.Collections.singleton("B"),pre.selected);
+        assertEquals(0,api.submissions);
+        root().findViewWithTag("card-close").performClick();ShadowLooper.idleMainLooper();
+        assertNotNull(find("草稿已就绪，老师开放题目后将按设定延迟自动提交"));
+        quiz.ingest(RainApi.object("op","unlockproblem","problem",RainApi.object("prob","pre","dt",1800000000000L,"limit",60)));
+        sheet.changed();ShadowLooper.idleMainLooper();
+        waitFor(()->pre.submitted);
+        assertEquals(1,api.submissions);
+    }
+    @Test public void autoSubmitRespectsRatioDelayAndCanBeCancelled()throws Exception {
+        configure(false);new AiSettings(activity).saveAutoSubmit(true,AiSettings.AUTO_DELAY_RATIO,0,50);
+        show();
+        click("A. 甲");
+        ShadowLooper.idleMainLooper();
+        assertEquals(0,api.submissions);
+        View cancelBtn=root().findViewWithTag("cancel-auto-submit");assertNotNull(cancelBtn);assertEquals(View.VISIBLE,cancelBtn.getVisibility());
+        cancelBtn.performClick();ShadowLooper.idleMainLooper();
+        ShadowLooper.idleMainLooper(35,TimeUnit.SECONDS);
+        assertEquals(0,api.submissions);assertFalse(q.submitted);
+    }
 }

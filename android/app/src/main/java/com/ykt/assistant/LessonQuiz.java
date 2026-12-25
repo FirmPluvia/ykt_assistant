@@ -24,7 +24,7 @@ final class LessonQuiz {
         JSONObject spec,slide;
         final LinkedHashSet<String> selected=new LinkedHashSet<>();
         final List<String> fields=new ArrayList<>();
-        long eventTime,deadline=-1,round;
+        long eventTime,deadline=-1,limitMs,round,autoSubmitCancelledRound=-1;
         boolean opened,submitted,sending,imageBusy;
         final List<AnswerImage> images=new ArrayList<>();
         Question(String id) { this.id=id; }
@@ -72,6 +72,7 @@ final class LessonQuiz {
         if(newRound) { q.selected.clear(); q.fields.clear(); q.images.clear();q.imageBusy=false;q.imageStatus="";q.text=""; q.submitted=false; q.sending=false; q.lastError=""; }
         q.round++; q.opened=true; q.eventTime=dt; active=id;
         long limit=seconds(e.optLong("limit",0));
+        q.limitMs=limit;
         long age=dt>0?Math.max(0,wall.getAsLong()-dt):0;
         q.deadline=limit>0?elapsed.getAsLong()+Math.max(0,limit-age):-1;
         return true;
@@ -86,7 +87,9 @@ final class LessonQuiz {
     }
     Question preferred(String id) { Question q=get(id); if(q!=null) return q; q=get(active); if(q!=null) return q; List<Question> all=all(); return all.isEmpty()?null:all.get(all.size()-1); }
     boolean expired(Question q) { return finished||(q.deadline>=0&&elapsed.getAsLong()>=q.deadline); }
+    long remainingMs(Question q) { return q.deadline<0?-1:Math.max(0,q.deadline-elapsed.getAsLong()); }
     long remaining(Question q) { return q.deadline<0?-1:Math.max(0,(q.deadline-elapsed.getAsLong()+999)/1000); }
+    boolean canPrepare(Question q) { try { prepare(q); return true; } catch(Exception e) { return false; } }
     String status(Question q) {
         if(q.sending) return "正在提交…"; if(q.submitted) return "本机已提交成功"; if(!q.opened) return "尚未收到开放题目的通知";
         if(expired(q)) return q.eventTime>0?"答题时间已结束，可尝试补交":"答题时间已结束，缺少补交时间信息";

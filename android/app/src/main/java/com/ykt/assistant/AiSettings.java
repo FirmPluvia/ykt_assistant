@@ -20,6 +20,8 @@ import java.util.function.BooleanSupplier;
 /** Only the API Key is encrypted. No key is ever prefilled into a UI or exported. */
 final class AiSettings {
     static final int MAX_PRESETS=20;
+    static final String AUTO_DELAY_FIXED="fixed",AUTO_DELAY_RATIO="ratio";
+    static final int DEFAULT_AUTO_DELAY_SECONDS=0,MAX_AUTO_DELAY_SECONDS=600,DEFAULT_AUTO_DELAY_PERCENT=50,MIN_AUTO_DELAY_PERCENT=1,MAX_AUTO_DELAY_PERCENT=95;
     interface SecretCodec {String encrypt(String plain)throws Exception;String decrypt(String encrypted)throws Exception;}
     static final class CipherCodec implements SecretCodec {
         interface KeySource {SecretKey key(boolean create)throws Exception;}
@@ -29,8 +31,8 @@ final class AiSettings {
         public String decrypt(String encrypted)throws Exception{String[] parts=encrypted.split(":",-1);if(parts.length!=2)throw new Exception();Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,source.key(false),new GCMParameterSpec(128,Base64.getDecoder().decode(parts[0])));return new String(c.doFinal(Base64.getDecoder().decode(parts[1])),java.nio.charset.StandardCharsets.UTF_8);}
     }
     static final class Preview {
-        final String protocol,endpoint,model,httpApproval;final boolean hasKey,jsonMode,includeImage,autoFill;final long revision;
-        Preview(SharedPreferences p){protocol=AiConfig.normalizeProtocol(p.getString("protocol",AiConfig.PROTOCOL_OPENAI));endpoint=p.getString("endpoint","");httpApproval=p.getString("http_origin","");model=p.getString("model","");hasKey=!p.getString("encrypted_key","").isEmpty();jsonMode=true;includeImage=p.getBoolean("include_image",false);autoFill=p.getBoolean("auto_fill",false);revision=p.getLong("revision",0);}
+        final String protocol,endpoint,model,httpApproval,autoSubmitMode;final boolean hasKey,jsonMode,includeImage,autoFill,autoSubmit;final int autoSubmitSeconds,autoSubmitPercent;final long revision;
+        Preview(SharedPreferences p){protocol=AiConfig.normalizeProtocol(p.getString("protocol",AiConfig.PROTOCOL_OPENAI));endpoint=p.getString("endpoint","");httpApproval=p.getString("http_origin","");model=p.getString("model","");hasKey=!p.getString("encrypted_key","").isEmpty();jsonMode=true;includeImage=p.getBoolean("include_image",false);autoFill=p.getBoolean("auto_fill",false);autoSubmit=p.getBoolean("auto_submit",false);autoSubmitMode=normalizeAutoSubmitMode(p.getString("auto_submit_mode",AUTO_DELAY_FIXED));autoSubmitSeconds=clampFixedSeconds(p.getInt("auto_submit_seconds",DEFAULT_AUTO_DELAY_SECONDS));autoSubmitPercent=clampPercent(p.getInt("auto_submit_percent",DEFAULT_AUTO_DELAY_PERCENT));revision=p.getLong("revision",0);}
         boolean configured(){return !endpoint.isEmpty()&&!model.isEmpty();}
         String summary(){if(!configured())return "未配置接口与模型";try{return model+" · "+AiConfig.protocolShortLabel(protocol)+" · "+new AiConfig(protocol,endpoint,model,"",jsonMode,includeImage,autoFill,httpApproval).origin();}catch(IllegalArgumentException e){return "配置无效，请重新设置";}}
     }
@@ -129,6 +131,21 @@ final class AiSettings {
         }
     }
     private JSONArray rawPresets(){try{return new JSONArray(prefs.getString("presets","[]"));}catch(Exception e){return new JSONArray();}}
+    static String normalizeAutoSubmitMode(String mode){return AUTO_DELAY_RATIO.equals(mode)?AUTO_DELAY_RATIO:AUTO_DELAY_FIXED;}
+    static int clampFixedSeconds(int seconds){return Math.max(0,Math.min(MAX_AUTO_DELAY_SECONDS,seconds));}
+    static int clampPercent(int percent){return Math.max(MIN_AUTO_DELAY_PERCENT,Math.min(MAX_AUTO_DELAY_PERCENT,percent));}
+    static int parseFixedSeconds(String raw){String s=raw==null?"":raw.trim();if(s.isEmpty())return DEFAULT_AUTO_DELAY_SECONDS;try{int v=Integer.parseInt(s);if(v<0||v>MAX_AUTO_DELAY_SECONDS)throw new IllegalArgumentException("固定延迟请输入 0～"+MAX_AUTO_DELAY_SECONDS+" 秒");return v;}catch(NumberFormatException e){throw new IllegalArgumentException("固定延迟请输入有效整数秒");}}
+    static int parsePercent(String raw){String s=raw==null?"":raw.trim();if(s.isEmpty())return DEFAULT_AUTO_DELAY_PERCENT;try{int v=Integer.parseInt(s);if(v<MIN_AUTO_DELAY_PERCENT||v>MAX_AUTO_DELAY_PERCENT)throw new IllegalArgumentException("比例延迟请输入 "+MIN_AUTO_DELAY_PERCENT+"～"+MAX_AUTO_DELAY_PERCENT+"%");return v;}catch(NumberFormatException e){throw new IllegalArgumentException("比例延迟请输入有效整数百分比");}}
+    static long computeAutoSubmitDelayMs(String mode,int fixedSeconds,int ratioPercent,long limitMs,long remainingMs){
+        long delayMs;
+        if(AUTO_DELAY_RATIO.equals(normalizeAutoSubmitMode(mode))&&limitMs>0) delayMs=Math.round(limitMs*(clampPercent(ratioPercent)/100.0));
+        else delayMs=clampFixedSeconds(fixedSeconds)*1000L;
+        if(remainingMs>=0){long safeCap=remainingMs>2000L?remainingMs-2000L:0L;delayMs=Math.min(delayMs,safeCap);}
+        return Math.max(0L,delayMs);
+    }
+    void saveAutoSubmit(boolean enabled,String mode,int seconds,int percent){
+        synchronized(LOCK){prefs.edit().putBoolean("auto_submit",enabled).putString("auto_submit_mode",normalizeAutoSubmitMode(mode)).putInt("auto_submit_seconds",clampFixedSeconds(seconds)).putInt("auto_submit_percent",clampPercent(percent)).apply();}
+    }
     void revokeHttp(){synchronized(LOCK){prefs.edit().remove("http_origin").putLong("revision",prefs.getLong("revision",0)+1).apply();}}
     void clear()throws Exception{synchronized(LOCK){long revision=prefs.getLong("revision",0)+1;if(!prefs.edit().clear().putLong("revision",revision).commit())throw new Exception("无法清除 AI 配置，请重试");}}
 }

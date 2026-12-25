@@ -34,7 +34,8 @@ final class ClassroomQuizDialog {
     private static final int GREEN=0xff2c5846,INK=0xff263d32,MUTED=0xff7e8d81,BG=0xfff7f9f5,LINE=0xffe3e9df,PALE=0xffedf3e9;
     private final Activity activity; private final RainApi api; private final LessonQuiz quiz; private final ExecutorService workers; private final BooleanSupplier current;
     private final Handler ui=new Handler(Looper.getMainLooper()); private Dialog dialog,picker,confirmation,preview;
-    private LinearLayout body; private TextView title,status,error; private Button submit,choose;
+    private LinearLayout body; private TextView title,status,error,autoSubmitBanner; private Button submit,choose,cancelAutoSubmitBtn;
+    private Runnable pendingAutoSubmit; private String pendingAutoQuestionId=""; private long pendingAutoRound=-1,pendingAutoTargetElapsed=-1;
     private OtherAnswersDialog otherDialog;private MultiAccountAnswers others;private SyncSettings sync;private SyncControls syncControl;
     interface ImagePicker{void pick(java.util.function.Consumer<List<android.net.Uri>> done);}
     private ImagePicker imagePicker;void setImagePicker(ImagePicker picker){imagePicker=picker;}
@@ -70,12 +71,12 @@ final class ClassroomQuizDialog {
         root.addView(text("当前账号作答",11,MUTED)); gap(root,12);
         choose=button("切换题目",false,this::showPicker); root.addView(choose); gap(root,12);
         body=column(); root.addView(body);
-        dialog.setOnDismissListener(d->{stopToastSync(); cancelImageUpload();if(otherDialog!=null)otherDialog.close(); if(aiDialog!=null) aiDialog.close(); if(aiSettingsDialog!=null) aiSettingsDialog.close(); ui.removeCallbacks(ticker); if(picker!=null) picker.dismiss(); if(confirmation!=null) confirmation.dismiss(); if(preview!=null) preview.dismiss(); });
+        dialog.setOnDismissListener(d->{cancelAutoSubmitTimer(); stopToastSync(); cancelImageUpload();if(otherDialog!=null)otherDialog.close(); if(aiDialog!=null) aiDialog.close(); if(aiSettingsDialog!=null) aiSettingsDialog.close(); ui.removeCallbacks(ticker); if(picker!=null) picker.dismiss(); if(confirmation!=null) confirmation.dismiss(); if(preview!=null) preview.dismiss(); });
         open(dialog,root); render(); ui.post(ticker);
     }
-    void foreground(boolean active) { foreground=active;if(!active){syncDispatchEpoch++;stopToastSync();} if(!active&&aiDialog!=null) aiDialog.close();if(!active&&otherDialog!=null)otherDialog.close();if(!active)cancelImageUpload(); ui.removeCallbacks(ticker); if(active&&showing()) { changed(); ui.post(ticker); } }
+    void foreground(boolean active) { foreground=active;if(!active){cancelAutoSubmitTimer();syncDispatchEpoch++;stopToastSync();} if(!active&&aiDialog!=null) aiDialog.close();if(!active&&otherDialog!=null)otherDialog.close();if(!active)cancelImageUpload(); ui.removeCallbacks(ticker); if(active&&showing()) { changed(); ui.post(ticker); } }
     boolean showing() { return dialog!=null&&dialog.isShowing(); }
-    void close() { syncDispatchEpoch++;stopToastSync(); cancelImageUpload();if(otherDialog!=null)otherDialog.close(); if(aiDialog!=null) aiDialog.close(); if(aiSettingsDialog!=null) aiSettingsDialog.close(); ui.removeCallbacks(ticker); if(dialog!=null) dialog.dismiss(); }
+    void close() { cancelAutoSubmitTimer(); syncDispatchEpoch++;stopToastSync(); cancelImageUpload();if(otherDialog!=null)otherDialog.close(); if(aiDialog!=null) aiDialog.close(); if(aiSettingsDialog!=null) aiSettingsDialog.close(); ui.removeCallbacks(ticker); if(dialog!=null) dialog.dismiss(); }
     private final Runnable ticker=new Runnable() { public void run() { if(!showing()) return; if(!current.getAsBoolean()) { close(); return; } updateState(); ui.postDelayed(this,500); } };
     void changed() {
         if(!showing()) return; if(!current.getAsBoolean()) { close(); return; }
@@ -85,7 +86,7 @@ final class ClassroomQuizDialog {
     }
     private String spec(LessonQuiz.Question q) { return q.spec==null?"":q.spec.toString(); }
     private void render() {
-        if(!showing()) return; if(aiDialog!=null&&!aiDialog.valid()) aiDialog.close();if(otherDialog!=null&&!otherDialog.valid())otherDialog.close(); int ticket=++viewEpoch; inputs.clear(); body.removeAllViews(); submit=null; status=null; error=null; title=null;addImage=null;imageStatus=null;
+        if(!showing()) return; if(aiDialog!=null&&!aiDialog.valid()) aiDialog.close();if(otherDialog!=null&&!otherDialog.valid())otherDialog.close(); int ticket=++viewEpoch; inputs.clear(); body.removeAllViews(); submit=null; status=null; error=null; title=null;addImage=null;imageStatus=null;autoSubmitBanner=null;cancelAutoSubmitBtn=null;
         choose.setText("切换题目（"+quiz.all().size()+"）");
         if(selected==null) { body.addView(text("尚未收到课堂题目",17,INK)); gap(body,10); body.addView(text("老师开放题目后会自动出现，也可重新连接课堂获取时间线。",13,MUTED)); return; }
         final LessonQuiz.Question q=selected; shownRound=q.round; shownSpec=spec(q);
@@ -121,10 +122,10 @@ final class ClassroomQuizDialog {
             EditText field=input(q.text,"填写文字答案",true,value->q.text=value); body.addView(field); gap(body,8); body.addView(text("支持文字或纯图片作答；选图后直接上传，最多 6 张，暂不支持视频。",11,MUTED)); gap(body,12);answerImages(q);
         } else { body.addView(text("此题型的提交格式尚未确认，暂仅支持查看。",13,MUTED)); gap(body,12); }
         if(q.supported()) {
-            AiSettings.Preview ai=new AiSettings(activity).preview(); Button analyze=button(ai.configured()?"AI 分析":"配置 AI 答题",false,this::analyze); analyze.setTag("ai-analyze"); analyze.setEnabled(q.opened&&!q.sending&&!q.submitted&&!q.imageBusy); body.addView(analyze); gap(body,8); body.addView(text(ai.configured()?"题目将发送到 "+ai.model+(ai.includeImage?"，并附带课件图片":"，不附带课件图片"):"配置接口、模型和 Key 后，可让 AI 分析并填入答案。",11,MUTED)); gap(body,12);
+            AiSettings.Preview ai=new AiSettings(activity).preview(); Button analyze=button(ai.configured()?"AI 分析":"配置 AI 答题",false,this::analyze); analyze.setTag("ai-analyze"); analyze.setEnabled(!q.sending&&!q.submitted&&!q.imageBusy); body.addView(analyze); gap(body,8); body.addView(text(ai.configured()?"题目将发送到 "+ai.model+(ai.includeImage?"，并附带课件图片":"，不附带课件图片")+(q.opened?"":"（可提前分析，开放后提交）"):"配置接口、模型和 Key 后，可让 AI 分析并填入答案。",11,MUTED)); gap(body,12);
         }
         syncControl=null;if(q.supported()){View control=newSyncControls();if(control!=null){syncControl=(SyncControls)control;body.addView(control);gap(body,12);}}
-        error=text(q.lastError,12,0xffa35445); body.addView(error); gap(body,12); submit=button("提交答案",true,this::confirm); body.addView(submit); updateState();
+        autoSubmitBanner=text("",12,GREEN); autoSubmitBanner.setTag("auto-submit-status"); autoSubmitBanner.setVisibility(View.GONE); body.addView(autoSubmitBanner); gap(body,6); cancelAutoSubmitBtn=button("取消自动提交",false,()->{ if(selected!=null){ selected.autoSubmitCancelledRound=selected.round; cancelAutoSubmitTimer(); updateState(); } }); cancelAutoSubmitBtn.setTag("cancel-auto-submit"); cancelAutoSubmitBtn.setVisibility(View.GONE); body.addView(cancelAutoSubmitBtn); gap(body,8); error=text(q.lastError,12,0xffa35445); body.addView(error); gap(body,12); submit=button("提交答案",true,this::confirm); body.addView(submit); updateState();
     }
     private EditText input(String value,String hint,boolean multiline,java.util.function.Consumer<String> changed) {
         EditText v=new EditText(activity); v.setTextSize(14); v.setTextColor(INK); v.setHintTextColor(MUTED); v.setHint(hint); v.setText(value); v.setSaveEnabled(false); v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS); v.setBackground(background(0xffffffff,12)); v.setPadding(dp(14),dp(12),dp(14),dp(12)); v.setFilters(new InputFilter[]{new InputFilter.LengthFilter(10000)}); v.setMinLines(multiline?4:1); v.setMaxLines(multiline?12:4); v.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE); inputs.add(v);
@@ -135,11 +136,14 @@ final class ClassroomQuizDialog {
         if(selected==null) return; LessonQuiz.Question q=selected;
         if(status!=null) status.setText(quiz.status(q)); if(error!=null&&!q.lastError.isEmpty()) error.setText(q.lastError);
         if(imageOperation!=null&&!imageValid(imageOperation))cancelImageUpload();
-        boolean enabled=q.opened&&q.spec!=null&&q.supported()&&!q.sending&&!q.submitted&&!q.imageBusy;
-        for(View input:inputs) input.setEnabled(enabled); View analyze=body.findViewWithTag("ai-analyze"); if(analyze!=null) analyze.setEnabled(enabled);
-        if(addImage!=null)addImage.setEnabled(enabled&&imagePicker!=null&&q.images.size()<AnswerImage.MAX_COUNT);if(imageStatus!=null)imageStatus.setText(q.imageStatus);
-        if(syncControl!=null){syncControl.setEnabled(enabled);syncControl.refresh();}
+        boolean editable=q.spec!=null&&q.supported()&&!q.sending&&!q.submitted&&!q.imageBusy;
+        boolean enabled=q.opened&&editable;
+        for(View input:inputs) input.setEnabled(editable); View analyze=body.findViewWithTag("ai-analyze"); if(analyze!=null) analyze.setEnabled(editable);
+        if(addImage!=null)addImage.setEnabled(editable&&imagePicker!=null&&q.images.size()<AnswerImage.MAX_COUNT);if(imageStatus!=null)imageStatus.setText(q.imageStatus);
+        if(syncControl!=null){syncControl.setEnabled(editable);syncControl.refresh();}
         if(submit!=null) { submit.setEnabled(enabled&&(!quiz.expired(q)||q.eventTime>0)); submit.setText(q.sending?"正在提交…":q.submitted?"已提交":quiz.expired(q)?"补交答案":"提交答案"); }
+        scheduleAutoSubmitIfReady(q);
+        updateAutoSubmitBanner(q);
     }
     private void showPicker() {
         if(!current.getAsBoolean()) { close(); return; } picker=new CardDialog(activity); LinearLayout panel=panel(); header(panel,"选择课堂题目",picker,19); gap(panel,12); LinearLayout list=column(); panel.addView(list);
@@ -157,8 +161,57 @@ final class ClassroomQuizDialog {
     private void aiSettings() {
         if(aiSettingsDialog!=null) aiSettingsDialog.close(); aiSettingsDialog=new AiSettingsDialog(activity,new AiSettings(activity),workers,()->{if(showing()&&current.getAsBoolean()) render();}); aiSettingsDialog.show();
     }
+    private void cancelAutoSubmitTimer() { if(pendingAutoSubmit!=null){ ui.removeCallbacks(pendingAutoSubmit); pendingAutoSubmit=null; } pendingAutoQuestionId=""; pendingAutoRound=-1; pendingAutoTargetElapsed=-1; }
+    private void scheduleAutoSubmitIfReady(LessonQuiz.Question q) {
+        if(!showing()||!foreground||!current.getAsBoolean()||q==null) return;
+        AiSettings.Preview ai=new AiSettings(activity).preview();
+        if(!ai.autoSubmit||!q.opened||q.submitted||q.sending||q.imageBusy||quiz.expired(q)||q.autoSubmitCancelledRound==q.round||!quiz.canPrepare(q)){
+            if(pendingAutoSubmit!=null&&pendingAutoQuestionId.equals(q.id)) cancelAutoSubmitTimer();
+            return;
+        }
+        if(pendingAutoSubmit!=null&&pendingAutoQuestionId.equals(q.id)&&pendingAutoRound==q.round) return;
+        cancelAutoSubmitTimer();
+        long delayMs=AiSettings.computeAutoSubmitDelayMs(ai.autoSubmitMode,ai.autoSubmitSeconds,ai.autoSubmitPercent,q.limitMs,quiz.remainingMs(q));
+        final long targetRound=q.round;
+        pendingAutoQuestionId=q.id; pendingAutoRound=targetRound; pendingAutoTargetElapsed=android.os.SystemClock.elapsedRealtime()+delayMs;
+        Runnable task=()->{
+            if(pendingAutoQuestionId.equals(q.id)&&pendingAutoRound==targetRound) cancelAutoSubmitTimer();
+            if(!showing()||!foreground||!current.getAsBoolean()||q.round!=targetRound||!q.opened||q.submitted||q.sending||q.imageBusy||quiz.expired(q)||q.autoSubmitCancelledRound==q.round) return;
+            try{
+                LessonQuiz.Submission submission=quiz.prepare(q); OtherAnswersDialog.Prepared prepared=null;
+                String kind=q.type()==5?SyncSettings.SUBJECTIVE:SyncSettings.ANSWER;
+                if(sync!=null&&sync.available()&&sync.enabled(kind)&&!(q.type()==5&&sync.independentSubjective())){
+                    List<AccountStore.Account> targets=sync.selected(SyncSettings.ANSWER);
+                    if(!targets.isEmpty()){ MultiAccountAnswers.Plan plan=new MultiAccountAnswers.Plan(quiz,q); List<MultiAccountAnswers.Task> tasks=new ArrayList<>(); for(AccountStore.Account account:targets) tasks.add(new MultiAccountAnswers.Task(account,null)); prepared=new OtherAnswersDialog.Prepared(plan,tasks); }
+                }
+                send(submission,prepared);
+            }catch(Exception e){ if(error!=null) error.setText(message(e)); }
+        };
+        pendingAutoSubmit=task;
+        ui.postDelayed(task,delayMs);
+    }
+    private void updateAutoSubmitBanner(LessonQuiz.Question q) {
+        if(autoSubmitBanner==null||cancelAutoSubmitBtn==null) return;
+        boolean active=pendingAutoSubmit!=null&&q!=null&&pendingAutoQuestionId.equals(q.id)&&pendingAutoRound==q.round&&!q.submitted&&!q.sending;
+        if(active){
+            long leftSec=Math.max(0,(pendingAutoTargetElapsed-android.os.SystemClock.elapsedRealtime()+999)/1000);
+            autoSubmitBanner.setText(leftSec>0?"已开启自动提交，将在 "+leftSec+" 秒后提交":"正在准备自动提交…");
+            autoSubmitBanner.setVisibility(View.VISIBLE);
+            cancelAutoSubmitBtn.setVisibility(View.VISIBLE);
+        }else{
+            AiSettings.Preview ai=new AiSettings(activity).preview();
+            if(ai.autoSubmit&&q!=null&&!q.opened&&!q.submitted&&quiz.canPrepare(q)){
+                autoSubmitBanner.setText("草稿已就绪，老师开放题目后将按设定延迟自动提交");
+                autoSubmitBanner.setVisibility(View.VISIBLE);
+                cancelAutoSubmitBtn.setVisibility(View.GONE);
+            }else{
+                autoSubmitBanner.setVisibility(View.GONE);
+                cancelAutoSubmitBtn.setVisibility(View.GONE);
+            }
+        }
+    }
     private void analyze() {
-        if(!current.getAsBoolean()||selected==null||!selected.opened||selected.sending||selected.submitted) return;
+        if(!current.getAsBoolean()||selected==null||selected.spec==null||!selected.supported()||selected.sending||selected.submitted) return;
         if(!new AiSettings(activity).preview().configured()) { aiSettings(); return; }
         if(aiDialog!=null) aiDialog.close(); LessonQuiz.Question target=selected;
         try { aiDialog=new AiAnalysisDialog(activity,api,quiz,target,new AiSettings(activity),workers,()->current.getAsBoolean()&&showing()&&selected==target,aiFactory,()->{if(showing()) render();},this::analyze,this::aiSettings,this::confirm); aiDialog.setSyncControls(this::newSyncControls); aiDialog.show(); } catch(Exception e) { if(error!=null) error.setText(message(e)); }
@@ -166,6 +219,7 @@ final class ClassroomQuizDialog {
     private View newSyncControls(){if(sync==null||!sync.available()||selected==null)return null;return new SyncControls(activity,sync,selected.type()==5?SyncSettings.SUBJECTIVE:SyncSettings.ANSWER,null);}
     private void confirm() {
         if(!current.getAsBoolean()) { close(); return; }
+        cancelAutoSubmitTimer();
         try {
             LessonQuiz.Submission submission=quiz.prepare(selected);OtherAnswersDialog.Prepared prepared=null;String kind=selected.type()==5?SyncSettings.SUBJECTIVE:SyncSettings.ANSWER;
             if(sync!=null&&sync.available()&&sync.enabled(kind)){

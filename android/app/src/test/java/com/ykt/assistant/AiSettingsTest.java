@@ -31,4 +31,15 @@ public class AiSettingsTest {
         settings.applyPreset(claude.id,()->false);assertEquals(AiConfig.PROTOCOL_ANTHROPIC,settings.read().protocol);assertEquals("https://api.anthropic.com/v1/messages",settings.read().endpoint.toString());assertEquals("claude-key",settings.read().key);
         settings.clear();assertTrue(settings.presets().isEmpty());
     }
+    @Test public void autoSubmitDelayComputesFixedRatioAndSafeDeadlineCap(){
+        assertFalse(settings.preview().autoSubmit);
+        assertEquals(5000L,AiSettings.computeAutoSubmitDelayMs(AiSettings.AUTO_DELAY_FIXED,5,50,60000L,60000L));
+        assertEquals(30000L,AiSettings.computeAutoSubmitDelayMs(AiSettings.AUTO_DELAY_RATIO,5,50,60000L,60000L));
+        assertEquals(29700L,AiSettings.computeAutoSubmitDelayMs(AiSettings.AUTO_DELAY_RATIO,5,33,90000L,90000L));
+        assertEquals(5000L,AiSettings.computeAutoSubmitDelayMs(AiSettings.AUTO_DELAY_RATIO,5,50,0L,-1L));
+        assertEquals(48000L,AiSettings.computeAutoSubmitDelayMs(AiSettings.AUTO_DELAY_FIXED,120,50,60000L,50000L));
+        settings.saveAutoSubmit(true,AiSettings.AUTO_DELAY_RATIO,8,33);
+        AiSettings.Preview p=settings.preview();
+        assertTrue(p.autoSubmit);assertEquals(AiSettings.AUTO_DELAY_RATIO,p.autoSubmitMode);assertEquals(8,p.autoSubmitSeconds);assertEquals(33,p.autoSubmitPercent);
+    }
 }

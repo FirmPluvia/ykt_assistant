@@ -64,7 +64,51 @@ final class AiSettingsDialog {
         EditText key=field(root,"API Key","",true);key.setTag("ai-key");key.setHint(state.hasKey?"已保存 Key，留空保持原值":"Key 仅用于所选 AI 服务");
         CheckBox http=check(root,"允许 HTTP",false);
         ServiceHttpConsent httpConsent=new ServiceHttpConsent(activity,endpoint,http,state.httpApproval,"AI 答题","AI Key、题目与所附图片",settings::revokeHttp);
-        CheckBox image=check(root,"附带当前课件图片（需要视觉模型）",state.includeImage),auto=check(root,"分析完成后自动填入答案（不自动提交）",state.autoFill);gap(root,12);TextView error=text("",12);error.setTextColor(0xffa35445);root.addView(error);gap(root,8);
+        CheckBox image=check(root,"附带当前课件图片（需要视觉模型）",state.includeImage),auto=check(root,"分析完成后自动填入答案（不自动提交）",state.autoFill);
+        CheckBox autoSubmit=check(root,"开放后自动提交（支持提前分析/填答）",state.autoSubmit);autoSubmit.setTag("ai-auto-submit");
+        final String[] delayMode={state.autoSubmitMode};
+        LinearLayout delayBox=column();delayBox.setPadding(dp(12),dp(10),dp(12),dp(10));delayBox.setBackground(bg(0xffedf3e9));
+        LinearLayout modeRow=row();
+        Button fixedBtn=button("固定延迟",AiSettings.AUTO_DELAY_FIXED.equals(delayMode[0]),()->{});fixedBtn.setTag("ai-delay-fixed");
+        Button ratioBtn=button("按时限比例",AiSettings.AUTO_DELAY_RATIO.equals(delayMode[0]),()->{});ratioBtn.setTag("ai-delay-ratio");
+        LinearLayout.LayoutParams lpModeL=new LinearLayout.LayoutParams(0,dp(38),1);lpModeL.rightMargin=dp(6);modeRow.addView(fixedBtn,lpModeL);
+        LinearLayout.LayoutParams lpModeR=new LinearLayout.LayoutParams(0,dp(38),1);lpModeR.leftMargin=dp(6);modeRow.addView(ratioBtn,lpModeR);
+        delayBox.addView(modeRow);gap(delayBox,8);
+        LinearLayout fixedPane=column();
+        EditText delaySeconds=field(fixedPane,"固定延迟（秒，0 表示开放后立即提交）",String.valueOf(state.autoSubmitSeconds),false);
+        delaySeconds.setTag("ai-delay-seconds");delaySeconds.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);delaySeconds.setHint("0～600");
+        delayBox.addView(fixedPane);
+        LinearLayout ratioPane=column();
+        LinearLayout ratioChips=row();
+        int[] presetPcts={25,33,50,67};String[] presetLabels={"1/4","1/3","1/2","2/3"};
+        EditText delayPercent=new EditText(activity);
+        for(int i=0;i<presetPcts.length;i++){
+            final int pct=presetPcts[i];
+            Button chip=button(presetLabels[i],false,()->delayPercent.setText(String.valueOf(pct)));
+            chip.setTag("ai-delay-ratio-"+pct);
+            LinearLayout.LayoutParams lpChip=new LinearLayout.LayoutParams(0,dp(36),1);
+            if(i>0)lpChip.leftMargin=dp(4);
+            ratioChips.addView(chip,lpChip);
+        }
+        ratioPane.addView(ratioChips);gap(ratioPane,8);
+        ratioPane.addView(text("自定义老师设定时限比例（1～95%）",12));gap(ratioPane,6);
+        delayPercent.setContentDescription("延迟比例百分比");delayPercent.setTextSize(13);delayPercent.setTextColor(INK);delayPercent.setHintTextColor(MUTED);delayPercent.setSingleLine(true);delayPercent.setBackground(bg(0xffffffff));delayPercent.setPadding(dp(12),dp(10),dp(12),dp(10));delayPercent.setSaveEnabled(false);delayPercent.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);delayPercent.setText(String.valueOf(state.autoSubmitPercent));delayPercent.setTag("ai-delay-percent");delayPercent.setHint("例如 50 表示 1/2 时限");
+        ratioPane.addView(delayPercent,new LinearLayout.LayoutParams(-1,dp(44)));gap(ratioPane,6);
+        ratioPane.addView(text("按老师设定时限自动取值（无时限时按固定延迟），并限制在截止前 2 秒内提交。",11));
+        delayBox.addView(ratioPane);
+        Runnable syncDelayUi=()->{
+            delayBox.setVisibility(autoSubmit.isChecked()?View.VISIBLE:View.GONE);
+            boolean isRatio=AiSettings.AUTO_DELAY_RATIO.equals(delayMode[0]);
+            fixedPane.setVisibility(isRatio?View.GONE:View.VISIBLE);
+            ratioPane.setVisibility(isRatio?View.VISIBLE:View.GONE);
+            fixedBtn.setBackground(bg(!isRatio?GREEN:0xffffffff));fixedBtn.setTextColor(!isRatio?0xffffffff:GREEN);
+            ratioBtn.setBackground(bg(isRatio?GREEN:0xffffffff));ratioBtn.setTextColor(isRatio?0xffffffff:GREEN);
+        };
+        fixedBtn.setOnClickListener(v->{delayMode[0]=AiSettings.AUTO_DELAY_FIXED;syncDelayUi.run();});
+        ratioBtn.setOnClickListener(v->{delayMode[0]=AiSettings.AUTO_DELAY_RATIO;syncDelayUi.run();});
+        autoSubmit.setOnCheckedChangeListener((v,c)->syncDelayUi.run());
+        syncDelayUi.run();
+        root.addView(delayBox);gap(root,12);TextView error=text("",12);error.setTextColor(0xffa35445);root.addView(error);gap(root,8);
         LinearLayout presetRow=row();
         Button managePresets=button(presetButtonLabel(),false,()->{});managePresets.setTag("ai-presets");
         LinearLayout.LayoutParams leftPreset=new LinearLayout.LayoutParams(0,dp(44),1);leftPreset.rightMargin=dp(6);presetRow.addView(managePresets,leftPreset);
@@ -102,7 +146,7 @@ final class AiSettingsDialog {
             error.setText("");openSavePresetDialog(proto,address,name,secret,attach,fill,approved,managePresets);
         });
         managePresets.setOnClickListener(v->{error.setText("");openPresetsDialog(managePresets);});
-        save.setOnClickListener(v->{String proto=selectedProtocol[0],address=endpoint.getText().toString(),name=model.getText().toString(),secret=key.getText().toString();boolean clearKey=false,jsonMode=true,attach=image.isChecked(),fill=auto.isChecked();String approved=httpConsent.approval();try{new AiConfig(proto,address,name,secret,jsonMode,attach,fill,approved);}catch(IllegalArgumentException e){error.setText(e.getMessage());return;}dialog.setCancelable(false);save.setEnabled(false);http.setEnabled(false);endpoint.setEnabled(false);fetchModels.setEnabled(false);protocolBtn.setEnabled(false);error.setText("正在加密保存…");workers.execute(()->{String failure=null;try{settings.save(proto,address,name,secret,clearKey,jsonMode,attach,fill,approved,()->activity.isDestroyed()||activity.isFinishing());}catch(Exception e){failure=e.getMessage();}String result=failure;ui.post(()->{if(!dialog.isShowing()||activity.isDestroyed())return;dialog.setCancelable(true);save.setEnabled(true);http.setEnabled(true);endpoint.setEnabled(true);fetchModels.setEnabled(true);protocolBtn.setEnabled(true);if(result==null){dialog.dismiss();saved.run();}else error.setText(result);});});});
+        save.setOnClickListener(v->{String proto=selectedProtocol[0],address=endpoint.getText().toString(),name=model.getText().toString(),secret=key.getText().toString();boolean clearKey=false,jsonMode=true,attach=image.isChecked(),fill=auto.isChecked(),autoSub=autoSubmit.isChecked();String dMode=delayMode[0],approved=httpConsent.approval();int dSec,dPct;try{dSec=AiSettings.parseFixedSeconds(delaySeconds.getText().toString());dPct=AiSettings.parsePercent(delayPercent.getText().toString());new AiConfig(proto,address,name,secret,jsonMode,attach,fill,approved);}catch(IllegalArgumentException e){error.setText(e.getMessage());return;}dialog.setCancelable(false);save.setEnabled(false);http.setEnabled(false);endpoint.setEnabled(false);fetchModels.setEnabled(false);protocolBtn.setEnabled(false);error.setText("正在加密保存…");workers.execute(()->{String failure=null;try{settings.save(proto,address,name,secret,clearKey,jsonMode,attach,fill,approved,()->activity.isDestroyed()||activity.isFinishing());settings.saveAutoSubmit(autoSub,dMode,dSec,dPct);}catch(Exception e){failure=e.getMessage();}String result=failure;ui.post(()->{if(!dialog.isShowing()||activity.isDestroyed())return;dialog.setCancelable(true);save.setEnabled(true);http.setEnabled(true);endpoint.setEnabled(true);fetchModels.setEnabled(true);protocolBtn.setEnabled(true);if(result==null){dialog.dismiss();saved.run();}else error.setText(result);});});});
         dialog.setOnDismissListener(d->{cancelFetch();httpConsent.close();key.setText("");if(child!=null)child.dismiss();});show(dialog,root);
     }
     private void showProtocolPicker(String[] selectedProtocol,Button protocolBtn,EditText endpoint){
