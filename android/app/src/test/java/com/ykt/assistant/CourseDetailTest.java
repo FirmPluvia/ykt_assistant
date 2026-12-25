@@ -1,0 +1,169 @@
+package com.ykt.assistant;
+
+import android.app.Activity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=28)
+public class CourseDetailTest {
+
+    @Test public void modelsFlatten2dActivitiesAndParseMixedLeafSchedules() throws Exception {
+        JSONArray activities2d=new JSONArray()
+            .put(new JSONArray().put(RainApi.object("id","a1","title","第一讲极限","type",14,"courseware_id","cw1","create_time",1767225600L)))
+            .put(new JSONArray().put(RainApi.object("id","a2","title","第一章作业","type",5,"courseware_id","hw1","create_time",1767312000L)));
+        List<CourseDetailModels.ActivityItem> acts=CourseDetailModels.parseActivities(activities2d);
+        assertEquals(2,acts.size());
+        assertEquals("课件/回放",acts.get(0).typeLabel());
+        assertEquals(1767225600000L,acts.get(0).createTimeMs);
+        assertEquals("作业",acts.get(1).typeLabel());
+
+        JSONObject chapterResp=RainApi.object("data",RainApi.object("course_chapter",new JSONArray().put(
+            RainApi.object("name","第一章 函数与极限","section_leaf_list",new JSONArray()
+                .put(RainApi.object("id","l1","name","导学视频","leaf_type",0,"is_locked",false))
+                .put(RainApi.object("id","l2","name","随堂课件","leaf_type",8,"is_locked",false))
+                .put(RainApi.object("id","l3","name","课后作业","leaf_type",5,"is_locked",true)))
+        )));
+        JSONObject scheduleResp=RainApi.object("data",RainApi.object(
+            "study_schedule","34%",
+            "user_final_unit_count",12,
+            "total_unit_count",35,
+            "leaf_schedules",RainApi.object(
+                "l1",1,
+                "l2",RainApi.object("status",0,"done",7,"total",9)
+            )
+        ));
+        List<CourseDetailModels.ChapterItem> chapters=CourseDetailModels.parseChapters(chapterResp,scheduleResp);
+        assertEquals(1,chapters.size());
+        assertEquals(3,chapters.get(0).leaves.size());
+        assertEquals("已完成",chapters.get(0).leaves.get(0).progressText);
+        assertTrue(chapters.get(0).leaves.get(0).completed);
+        assertEquals("7/9",chapters.get(0).leaves.get(1).progressText);
+        assertFalse(chapters.get(0).leaves.get(1).completed);
+        assertEquals("已锁定",chapters.get(0).leaves.get(2).progressText);
+    }
+
+    @Test public void rainApiCourseDetailUsesClassroomIdForChapterAndDegradesGracefullyOnPartialError() throws Exception {
+        List<RecordedRequest> captured=new CopyOnWriteArrayList<>();
+        try(MockWebServer server=new MockWebServer()) {
+            server.setDispatcher(new Dispatcher() {
+                @Override public MockResponse dispatch(RecordedRequest req) {
+                    captured.add(req);
+                    String path=req.getRequestUrl().encodedPath();
+                    if(path.equals("/v2/api/web/classrooms/cls-99")) {
+                        return json("{\"code\":0,\"data\":{\"name\":\"高数一班\",\"course_sign\":\"fallback-sign\",\"students_count\":86,\"uv_id\":\"uv-7\",\"class_end_text\":\"2027年01月31日\"}}");
+                    }
+                    if(path.equals("/v2/api/web/logs/learn/cls-99")) {
+                        return json("{\"code\":0,\"data\":{\"course\":{\"sign\":\"logs-sign\"},\"activities\":[[{\"id\":\"a1\",\"title\":\"第一次课\",\"type\":14,\"create_time\":1767225600}]]}}");
+                    }
+                    if(path.equals("/v2/api/web/classrooms/cls-99/todo_list")) {
+                        return new MockResponse().setResponseCode(500);
+                    }
+                    if(path.equals("/mooc-api/v1/lms/learn/course/chapter")) {
+                        if(!"cls-99".equals(req.getRequestUrl().queryParameter("cid"))||!"logs-sign".equals(req.getRequestUrl().queryParameter("sign"))) {
+                            return new MockResponse().setResponseCode(400);
+                        }
+                        return json("{\"code\":0,\"data\":{\"course_chapter\":[{\"name\":\"第一章\",\"section_leaf_list\":[{\"id\":\"lf1\",\"name\":\"绪论\",\"leaf_type\":8}]}]}}");
+                    }
+                    if(path.equals("/mooc-api/v1/lms/learn/course/schedule")) {
+                        return json("{\"code\":0,\"data\":{\"study_schedule\":\"50%\",\"user_final_unit_count\":1,\"total_unit_count\":2,\"leaf_schedules\":{\"lf1\":1}}}");
+                    }
+                    return new MockResponse().setResponseCode(404);
+                }
+            });
+            server.start();
+            RainApi api=new RainApi(server.url("/"),new RainApiTest.Store());
+            JSONObject rawCourse=RainApi.object("course_id","c-1","classroom_id","cls-99","course_name","高等数学","teacher",RainApi.object("name","张老师"));
+            CourseDetailModels.Summary summary=api.courseDetail(rawCourse,true);
+
+            assertEquals("高等数学",summary.courseName);
+            assertEquals("高数一班",summary.classroomName);
+            assertEquals("张老师",summary.teacherName);
+            assertEquals("logs-sign",summary.courseSign);
+            assertEquals(86,summary.studentsCount);
+            assertEquals(50,summary.progressPercent());
+            assertEquals(1,summary.activities.size());
+            assertEquals(1,summary.chapters.size());
+            assertEquals("已完成",summary.chapters.get(0).leaves.get(0).progressText);
+            assertEquals(Collections.singletonList("待办任务"),summary.warnings);
+
+            boolean verifiedHeader=false;
+            for(RecordedRequest r:captured) {
+                if("/mooc-api/v1/lms/learn/course/chapter".equals(r.getRequestUrl().encodedPath())) {
+                    assertEquals("web",r.getHeader("X-Client"));
+                    assertEquals("cls-99",r.getHeader("classroom-id"));
+                    assertEquals("uv-7",r.getHeader("uv-id"));
+                    verifiedHeader=true;
+                }
+            }
+            assertTrue(verifiedHeader);
+            api.close();
+        }
+    }
+
+    @Test public void controllerRendersOverviewProgressTodosActivitiesAndChapters() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).create().get();
+        CourseDetailController controller=new CourseDetailController(new CourseDetailController.Host() {
+            @Override public Activity activity() { return activity; }
+            @Override public RainApi api() { return null; }
+            @Override public int accountEpoch() { return 0; }
+            @Override public void showSheet(UiKit.Sheet sheet) {}
+            @Override public void toast(String message) {}
+            @Override public String error(Exception e) { return e.getMessage(); }
+            @Override public void onEnterLiveClass(CourseCatalog.Entry entry) {}
+            @Override public <T> void runBackground(CourseDetailController.Task<T> task,CourseDetailController.Done<T> done,CourseDetailController.Fail fail) {}
+        });
+        UiKit.Sheet sheet=UiKit.createSheet(activity,"高等数学","高数一班",false);
+        LinearLayout content=UiKit.column(activity);
+        CourseDetailModels.Summary summary=new CourseDetailModels.Summary(
+            "c1","cls-99","uv-7","高等数学","高数一班","张老师","sign-1","sku-1",86,false,
+            "34%",12,35,"2027年01月31日",
+            Collections.singletonList(new CourseDetailModels.ActivityItem("a1","第一讲极限",14,"cw1",1767225600000L)),
+            Collections.singletonList(new CourseDetailModels.TodoItem("课后习题一",5,"l1","t1","2026-12-30","剩3天",false,true)),
+            Collections.singletonList(new CourseDetailModels.ChapterItem("第一章",Collections.singletonList(new CourseDetailModels.LeafItem("lf1","绪论",8,false,"已完成",true)))),
+            Collections.emptyList()
+        );
+        controller.renderSummary(sheet,content,null,summary);
+        assertNotNull(findText(content,"高数一班"));
+        assertNotNull(findText(content,"86 人"));
+        assertNotNull(findText(content,"34% · 12/35 单元"));
+        assertNotNull(findText(content,"课后习题一"));
+        assertNotNull(findText(content,"第一讲极限"));
+        assertNotNull(findText(content,"第一章"));
+        assertNotNull(findText(content,"已完成"));
+    }
+
+    private static MockResponse json(String body) {
+        return new MockResponse().setHeader("Content-Type","application/json").setBody(body);
+    }
+
+    private static View findText(View root,String target) {
+        if(root instanceof TextView&&target.equals(((TextView)root).getText().toString())) return root;
+        if(root instanceof ViewGroup) {
+            ViewGroup g=(ViewGroup)root;
+            for(int i=0;i<g.getChildCount();i++) {
+                View hit=findText(g.getChildAt(i),target);
+                if(hit!=null) return hit;
+            }
+        }
+        return null;
+    }
+}

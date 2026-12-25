@@ -260,6 +260,103 @@ public class RainApi implements AutoCloseable {
         if(live==null||live.optJSONArray("onLessonClassrooms")==null) throw new Failure("课程返回结构与文档不一致",502);
         return object("courses",list,"live",live.getJSONArray("onLessonClassrooms"));
     }
+    private volatile boolean webSessionBridged;
+    private void ensureWebSession() {
+        if(webSessionBridged||closed) return;
+        boolean hasSession=false;
+        for(Cookie c:jar.loadForRequest(base)) if("sessionid".equals(c.name())&&!c.value().isEmpty()) { hasSession=true; break; }
+        if(!hasSession) return;
+        webSessionBridged=true;
+        HttpUrl sso=base.resolve("/pc/webview_sso");
+        if(sso==null) return;
+        try {
+            Request.Builder r=new Request.Builder().url(sso).header("User-Agent",userAgent).header("X-Client","web").header("Xt-Agent","web").header("xtbz","ykt").header("Accept","application/json");
+            for(Cookie c:jar.loadForRequest(sso)) {
+                if("csrftoken".equals(c.name())) r.header("X-CSRFToken",c.value());
+                if("sessionid".equals(c.name())) r.header("sessionid",c.value());
+            }
+            Call call=prepare(r.build(),http);
+            try(Response ignored=call.execute()) {}
+        } catch(Exception ignored) {}
+    }
+    private JSONObject webGet(String path,String classroomId,String universityId) throws Exception {
+        if(closed) throw new Failure("会话已关闭，请重新登录",401);
+        if(!path.startsWith("/")||path.startsWith("//")) throw new Failure("接口路径无效",400);
+        HttpUrl url=base.resolve(path);
+        if(url==null) throw new Failure("接口地址无效",400);
+        Request.Builder r=new Request.Builder().url(url)
+            .header("User-Agent",userAgent)
+            .header("X-Client","web")
+            .header("Xt-Agent","web")
+            .header("xtbz","ykt")
+            .header("Accept","application/json")
+            .header("Referer",base.resolve("/v2/web/index")!=null?base.resolve("/v2/web/index").toString():base.toString());
+        for(Cookie c:jar.loadForRequest(url)) {
+            if("csrftoken".equals(c.name())) r.header("X-CSRFToken",c.value());
+            if("sessionid".equals(c.name())) r.header("sessionid",c.value());
+        }
+        JSONObject account=user;
+        if(account!=null&&!account.optString("user_id").isEmpty()) r.header("x-uid",account.optString("user_id"));
+        if(classroomId!=null&&!classroomId.isEmpty()) r.header("classroom-id",classroomId);
+        if(universityId!=null&&!universityId.isEmpty()) {
+            r.header("uv-id",universityId);
+            r.header("university-id",universityId);
+        }
+        Call call=prepare(r.build(),http);
+        try(Response response=call.execute()) {
+            if(response.code()==401||response.code()==403) throw new Failure("登录已失效或没有访问权限，请重新登录",response.code());
+            if(!response.isSuccessful()) throw new Failure("雨课堂 HTTP "+response.code(),response.code());
+            if(response.body()==null) throw new Failure("雨课堂返回空数据",502);
+            String raw=new String(readLimit(response.body().byteStream(),8*1024*1024),java.nio.charset.StandardCharsets.UTF_8);
+            JSONObject data;
+            try { data=new JSONObject(raw); } catch(Exception e) { throw new Failure("雨课堂返回的数据格式无法解析",502); }
+            int code=data.optInt("code",0);
+            if(code!=0) throw new Failure(data.optString("msg","雨课堂业务错误 "+code),code);
+            return data;
+        } finally {
+            pending.remove(call);
+        }
+    }
+    public CourseDetailModels.Summary courseDetail(JSONObject rawCourse,boolean onLesson) throws Exception {
+        if(closed) throw new Failure("会话已关闭，请重新登录",401);
+        ensureWebSession();
+        String classroomId=CourseDetailModels.optId(rawCourse,"classroom_id","classroomId");
+        String universityId=CourseDetailModels.optId(rawCourse,"uv_id","university_id");
+        java.util.List<String> warnings=new java.util.ArrayList<>();
+        if(classroomId.isEmpty()) {
+            warnings.add("缺少班级 ID，仅展示基础信息");
+            return CourseDetailModels.buildSummary(rawCourse,onLesson,null,null,null,null,null,warnings);
+        }
+        String encCid=java.net.URLEncoder.encode(classroomId,"UTF-8");
+        long now=System.currentTimeMillis();
+        JSONObject classroomResp=null,logsResp=null,todoResp=null,chapterResp=null,scheduleResp=null;
+        try { classroomResp=webGet("/v2/api/web/classrooms/"+encCid+"?role=5&front_time="+now,classroomId,universityId); }
+        catch(Failure f) { if(f.code==401||f.code==403) throw f; warnings.add("班级概况"); }
+        catch(Exception e) { warnings.add("班级概况"); }
+        if(universityId.isEmpty()&&classroomResp!=null) {
+            universityId=CourseDetailModels.optId(classroomResp.optJSONObject("data"),"uv_id","university_id");
+        }
+        try { logsResp=webGet("/v2/api/web/logs/learn/"+encCid+"?actype=-1&page=0&offset=20&sort=-1&front_time="+now,classroomId,universityId); }
+        catch(Failure f) { if(f.code==401||f.code==403) throw f; warnings.add("课堂活动"); }
+        catch(Exception e) { warnings.add("课堂活动"); }
+        try { todoResp=webGet("/v2/api/web/classrooms/"+encCid+"/todo_list?front_time="+now,classroomId,universityId); }
+        catch(Failure f) { if(f.code==401||f.code==403) throw f; warnings.add("待办任务"); }
+        catch(Exception e) { warnings.add("待办任务"); }
+
+        String sign=CourseDetailModels.extractCourseSign(logsResp,classroomResp,rawCourse);
+        if(!sign.isEmpty()) {
+            String encSign=java.net.URLEncoder.encode(sign,"UTF-8");
+            String encUv=java.net.URLEncoder.encode(universityId,"UTF-8");
+            String qs="cid="+encCid+"&sign="+encSign+"&term=latest&uv_id="+encUv+"&classroom_id="+encCid+"&front_time="+now;
+            try { chapterResp=webGet("/mooc-api/v1/lms/learn/course/chapter?"+qs,classroomId,universityId); }
+            catch(Failure f) { if(f.code==401||f.code==403) throw f; warnings.add("课程章节"); }
+            catch(Exception e) { warnings.add("课程章节"); }
+            try { scheduleResp=webGet("/mooc-api/v1/lms/learn/course/schedule?"+qs,classroomId,universityId); }
+            catch(Failure f) { if(f.code==401||f.code==403) throw f; warnings.add("学习进度"); }
+            catch(Exception e) { warnings.add("学习进度"); }
+        }
+        return CourseDetailModels.buildSummary(rawCourse,onLesson,classroomResp,logsResp,todoResp,chapterResp,scheduleResp,warnings);
+    }
     /** Read-only history calls use account cookies, never classroom Bearer or check-in. */
     public JSONArray activities() throws Exception { return activities(null); }
     public JSONArray activities(String searchAfter) throws Exception {

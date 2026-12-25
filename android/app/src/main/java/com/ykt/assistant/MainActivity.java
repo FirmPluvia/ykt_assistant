@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
     private CheckBox follow;
     private LinearLayout thumbStrip;
     private SlideReaderController slideReaderController;
+    private CourseDetailController courseDetailController;
     private FeedViewRenderer.FeedCardHost feedCardHost;
     private FeedViewRenderer.DetailHost feedDetailHost;
     private JSONObject user,presentation;
@@ -362,6 +363,16 @@ public class MainActivity extends Activity {
             @Override public void toast(String message) { MainActivity.this.toast(message); }
             @Override public String error(Exception e) { return MainActivity.this.error(e); }
         });
+        courseDetailController=new CourseDetailController(new CourseDetailController.Host() {
+            @Override public Activity activity() { return MainActivity.this; }
+            @Override public RainApi api() { return api; }
+            @Override public int accountEpoch() { return accountEpoch; }
+            @Override public void showSheet(UiKit.Sheet sheet) { showUiSheet(sheet); }
+            @Override public void toast(String message) { MainActivity.this.toast(message); }
+            @Override public String error(Exception e) { return MainActivity.this.error(e); }
+            @Override public void onEnterLiveClass(CourseCatalog.Entry entry) { confirmCheckin(entry); }
+            @Override public <T> void runBackground(CourseDetailController.Task<T> task,CourseDetailController.Done<T> done,CourseDetailController.Fail fail) { workBackground(task::get,done::accept,fail::accept); }
+        });
     }
     private void showUiSheet(UiKit.Sheet sheet) {
         dialogs.removeIf(d -> !d.isShowing()); dialogs.add(sheet.dialog);
@@ -478,13 +489,18 @@ public class MainActivity extends Activity {
         JSONObject c=item.course; boolean live=item.live!=null; LinearLayout card=compactCard(),top=row(),names=column(); top.setGravity(Gravity.TOP);
         FrameLayout tile=new FrameLayout(this); tile.setBackground(bg(PALE,12,0)); tile.addView(Icon(this,0,GREEN),new FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER)); LinearLayout.LayoutParams tileParams=lp(36,36); tileParams.rightMargin=dp(12); top.addView(tile,tileParams);
         TextView title=text(c.optString("course_name","未命名课程"),16,INK,true); title.setMaxLines(2); title.setEllipsize(android.text.TextUtils.TruncateAt.END); names.addView(title);
-        JSONObject teacher=c.optJSONObject("teacher"); String teacherName=teacher==null?"":teacher.optString("name",""); gap(names,6); TextView teacherLabel=text(teacherName.isEmpty()?"教师待更新":teacherName,12,MUTED,false); teacherLabel.setSingleLine(true); teacherLabel.setEllipsize(android.text.TextUtils.TruncateAt.END); names.addView(teacherLabel);
+        JSONObject teacher=c.optJSONObject("teacher"); String teacherName=teacher==null?"":teacher.optString("name",""); String classroomName=CourseDetailModels.optId(c,"classroom_name","classroomName");
+        String subtitleText=!classroomName.isEmpty()&&!teacherName.isEmpty()?classroomName+" · "+teacherName:!classroomName.isEmpty()?classroomName:!teacherName.isEmpty()?teacherName:"教师待更新";
+        gap(names,6); TextView teacherLabel=text(subtitleText,12,MUTED,false); teacherLabel.setSingleLine(true); teacherLabel.setEllipsize(android.text.TextUtils.TruncateAt.END); names.addView(teacherLabel);
         top.addView(names,new LinearLayout.LayoutParams(0,-2,1)); TextView state=pill(live?"正在上课":"暂未上课",live?GREEN:MUTED,live?PALE:BG); LinearLayout.LayoutParams badge=lp(-2,-2); badge.leftMargin=dp(10); top.addView(state,badge); card.addView(top);
         if(live) {
             gap(card,10); LinearLayout actions=row(); actions.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
             TextView copy=text("复制课堂 ID",11,GREEN,true); copy.setGravity(Gravity.CENTER); copy.setLayoutDirection(View.LAYOUT_DIRECTION_LTR); copy.setPadding(dp(6),0,dp(6),0); copy.setBackground(new RippleDrawable(ColorStateList.valueOf(0x142c5846),bg(PALE,10,0),bg(WHITE,10,0))); copy.setContentDescription("复制课堂 ID："+item.live.optString("lessonId","")); copy.setFocusable(true); copy.setOnClickListener(v -> copyLessonId(item.live.optString("lessonId","")));
             LinearLayout.LayoutParams copyParams=lp(96,44); copyParams.rightMargin=dp(10); actions.addView(copy,copyParams); actions.addView(button("查看课堂",true,() -> confirmCheckin(item)),new LinearLayout.LayoutParams(0,dp(46),1)); card.addView(actions);
         }
+        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x142c5846),bg(WHITE,16,LINE),bg(WHITE,16,0)));
+        card.setFocusable(true);
+        card.setOnClickListener(v -> courseDetailController.open(item));
         card.setMinimumHeight(dp(84)); addCard(card);
     }
     private void copyLessonId(String id) {
