@@ -1,5 +1,6 @@
 package com.ykt.assistant;
 
+import android.annotation.TargetApi;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -230,6 +231,7 @@ final class DownloadSettings {
         return new Target(context,created,null,formatTreeLabel(treeUri)+"/"+fileName,false);
     }
 
+    @TargetApi(Build.VERSION_CODES.Q)
     private static Target openMediaStoreTarget(Context context,String subDir,String fileName,String mime) throws Exception {
         ContentValues values=new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME,fileName);
