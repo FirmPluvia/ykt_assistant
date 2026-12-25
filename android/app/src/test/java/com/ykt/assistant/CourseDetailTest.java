@@ -66,7 +66,8 @@ public class CourseDetailTest {
         assertFalse(chapters.get(0).leaves.get(1).completed);
         assertEquals("已锁定",chapters.get(0).leaves.get(2).progressText);
         assertEquals(1,chapters.get(1).leaves.size());
-        assertEquals("概念讲解",chapters.get(1).leaves.get(0).name);
+        assertEquals("1.2 节分组 · 随堂课件",chapters.get(0).leaves.get(1).name);
+        assertEquals("2.1 导数概念 · 概念讲解",chapters.get(1).leaves.get(0).name);
     }
 
     @Test public void dateFormatterAndClassroomNameResolutionHandleTimestampsAndDuplicates() throws Exception {
