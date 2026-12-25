@@ -17,6 +17,8 @@ final class SyncSettings {
     void independentSubjective(boolean value){prefs.edit().putBoolean(scope+"subjective_separate",value).apply();}
     boolean resultCards(){return prefs.getBoolean(scope+"result_cards",false);}
     void resultCards(boolean value){prefs.edit().putBoolean(scope+"result_cards",value).apply();}
+    boolean concurrent(){return prefs.getBoolean(scope+"concurrent",false);}
+    void concurrent(boolean value){prefs.edit().putBoolean(scope+"concurrent",value).apply();}
     private String selectionKey(String kind){return scope+"selected:"+(SUBJECTIVE.equals(kind)?ANSWER:kind);}
     List<AccountStore.Account> selected(String kind){String key=selectionKey(kind);Set<String> saved=prefs.contains(key)?prefs.getStringSet(key,Collections.emptySet()):null;List<AccountStore.Account> out=new ArrayList<>();for(AccountStore.Account a:eligible())if(saved==null||saved.contains(a.key))out.add(a);return out;}
     void select(String kind,Collection<String> keys){Set<String> valid=new HashSet<>();for(AccountStore.Account a:eligible())if(keys.contains(a.key))valid.add(a.key);SharedPreferences.Editor e=prefs.edit();if(valid.size()==eligible().size())e.remove(selectionKey(kind));else e.putStringSet(selectionKey(kind),valid);e.apply();}

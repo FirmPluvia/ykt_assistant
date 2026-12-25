@@ -25,9 +25,12 @@ final class LocationCoordinates {
         return random(center,RANDOM_RADIUS_METRES,areaFraction,bearingFraction);
     }
     static LocationCheckin.Point random(LocationCheckin.Point center,double radius,double areaFraction,double bearingFraction) {
-        validate(center); parseRadius(Double.toString(radius));
+        validate(center);
+        if(!Double.isFinite(radius)||radius<0) throw new IllegalArgumentException("随机距离无效");
         if(!Double.isFinite(areaFraction)||!Double.isFinite(bearingFraction)||areaFraction<0||areaFraction>1||bearingFraction<0||bearingFraction>1) throw new IllegalArgumentException("随机参数无效");
-        double distance=(radius-0.1)*Math.sqrt(areaFraction)/EARTH_METRES,bearing=2*Math.PI*bearingFraction;
+        if(radius==0) return center;
+        double effective=radius>0.1?radius-0.1:radius;
+        double distance=effective*Math.sqrt(areaFraction)/EARTH_METRES,bearing=2*Math.PI*bearingFraction;
         double lat=Math.toRadians(center.lat),lng=Math.toRadians(center.lng);
         double targetLat=Math.asin(Math.max(-1,Math.min(1,Math.sin(lat)*Math.cos(distance)+Math.cos(lat)*Math.sin(distance)*Math.cos(bearing))));
         double targetLng=lng+Math.atan2(Math.sin(bearing)*Math.sin(distance)*Math.cos(lat),Math.cos(distance)-Math.sin(lat)*Math.sin(targetLat));

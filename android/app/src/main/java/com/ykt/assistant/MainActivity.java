@@ -336,12 +336,21 @@ public class MainActivity extends Activity {
             ui.removeCallbacks(showWaiting);
             if(revision!=entryRevision||api!=owner||cancelled.get()) return;
             completed[0]=true; checkingCredentials=false; cancelEntryLookup=null; if(waiting[0]!=null) waiting[0].dialog.dismiss();
-            if(restored) showLiveClass(entry,true); else showEntryDialog(entry);
+            if(restored) showLiveClass(entry,true); else if(CheckinSettings.skipConfirm(prefs)) directCheckin(entry); else showEntryDialog(entry);
         },e -> {
             ui.removeCallbacks(showWaiting);
             if(revision!=entryRevision||api!=owner||cancelled.get()) return;
-            completed[0]=true; checkingCredentials=false; cancelEntryLookup=null; if(waiting[0]!=null) waiting[0].dialog.dismiss(); showEntryDialog(entry);
+            completed[0]=true; checkingCredentials=false; cancelEntryLookup=null; if(waiting[0]!=null) waiting[0].dialog.dismiss(); if(CheckinSettings.skipConfirm(prefs)) directCheckin(entry); else showEntryDialog(entry);
         });
+    }
+    private void directCheckin(CourseCatalog.Entry entry) {
+        String id=entry.live.optString("lessonId"); RainApi owner=api;
+        if(api!=owner||owner==null||owner.isClosed()||joining) return;
+        joining=true; toast("正在签到并进入课堂…");
+        work(() -> { owner.checkin(id); return true; },ok -> {
+            joining=false; if(api!=owner||owner.isClosed()) return;
+            showLiveClass(entry,true); toast(owner.storageWarning()!=null?owner.storageWarning():"入课并签到成功，位置签到可单独查询");
+        },e -> { joining=false; if(api==owner) toast("入课失败："+error(e)); });
     }
 
     private void showEntryDialog(CourseCatalog.Entry entry) {
@@ -1161,6 +1170,7 @@ public class MainActivity extends Activity {
         accountSection("请求设置"); LinearLayout ua=compactCard(),uaRow=row(),uaNames=column(); uaNames.addView(text("User-Agent",14,INK,true)); gap(uaNames,4); TextView preview=text(UserAgent.deviceSummary(UserAgent.current(prefs)),11,MUTED,false); preview.setSingleLine(true); preview.setEllipsize(android.text.TextUtils.TruncateAt.END); uaNames.addView(preview); LinearLayout.LayoutParams uaNameParams=new LinearLayout.LayoutParams(0,-2,1); uaNameParams.rightMargin=dp(8); uaRow.addView(uaNames,uaNameParams); TextView editUa=accountAction("修改",this::userAgentSettings); editUa.setContentDescription("修改 User-Agent"); uaRow.addView(editUa,lp(104,44)); ua.addView(uaRow); addAccountCard(ua);
         if(user!=null) { LinearLayout management=compactCard(),line=row(); line.addView(text("Cookie 管理",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); line.addView(accountAction("管理 Cookie",this::openCookieSettings),lp(104,44)); management.addView(line); addAccountCard(management); }
         else { LinearLayout cookieLogin=compactCard(),line=row(); line.addView(text("使用 Cookie",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); line.addView(accountAction("Cookie 登录",this::openCookieLogin),lp(104,44)); cookieLogin.addView(line); addAccountCard(cookieLogin); }
+        LinearLayout checkinCard=compactCard(),checkinRow=row(),checkinNames=column(); checkinNames.addView(text("签到与入课",14,INK,true)); gap(checkinNames,4); TextView checkinSummary=text(CheckinSettings.summary(prefs),11,MUTED,false); checkinSummary.setSingleLine(true); checkinSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); checkinNames.addView(checkinSummary); LinearLayout.LayoutParams checkinNameParams=new LinearLayout.LayoutParams(0,-2,1); checkinNameParams.rightMargin=dp(8); checkinRow.addView(checkinNames,checkinNameParams); TextView editCheckin=accountAction("设置",this::openCheckinSettings); editCheckin.setContentDescription("签到与入课设置"); checkinRow.addView(editCheckin,lp(104,44)); checkinCard.addView(checkinRow); addAccountCard(checkinCard);
         SyncSettings sync=syncSettings();if(sync!=null&&sync.available()){LinearLayout syncCard=compactCard(),syncRow=row();syncRow.addView(text("同步请求",14,INK,true),new LinearLayout.LayoutParams(0,-2,1));syncRow.addView(accountAction("同步设置",this::openSyncSettings),lp(104,44));syncCard.addView(syncRow);addAccountCard(syncCard);}
         accountSection("高级服务");
         LinearLayout aiCard=compactCard(),aiRow=row(),aiNames=column(); aiNames.addView(text("AI 答题",14,INK,true)); gap(aiNames,4); TextView aiSummary=text(new AiSettings(this).preview().summary(),11,MUTED,false); aiSummary.setSingleLine(true); aiSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); aiNames.addView(aiSummary); aiRow.addView(aiNames,new LinearLayout.LayoutParams(0,-2,1)); aiRow.addView(accountAction("配置 AI",this::openAiSettings),lp(104,44)); aiCard.addView(aiRow); addAccountCard(aiCard);
@@ -1629,7 +1639,7 @@ public class MainActivity extends Activity {
 
     private SyncSettings syncSettings(){if(user==null)return null;int service=prefs.getInt("service",0);return new SyncSettings(this,accounts,service,AccountStore.key(service,user.optString("user_id")));}
     private void openSyncSettings(){
-        SyncSettings sync=syncSettings();if(sync==null||!sync.available())return;Sheet sheet=createSheet("同步请求设置","仅同步同服务器的其他账号");SyncControls checkin=new SyncControls(this,sync,SyncSettings.CHECKIN,null),answer=new SyncControls(this,sync,SyncSettings.ANSWER,null);sheet.panel.addView(checkin);gap(sheet.panel,8);sheet.panel.addView(answer);gap(sheet.panel,12);CheckBox subjective=new CheckBox(this);subjective.setText("主观题分别编辑答案");subjective.setTextColor(INK);subjective.setTextSize(13);subjective.setButtonTintList(ColorStateList.valueOf(GREEN));subjective.setChecked(sync.independentSubjective());subjective.setMinHeight(dp(44));subjective.setOnCheckedChangeListener((v,value)->{sync.independentSubjective(value);});sheet.panel.addView(subjective);gap(sheet.panel,8);CheckBox feedback=new CheckBox(this);feedback.setText("同步签到与答题结果使用卡片提示");feedback.setTextSize(13);feedback.setTextColor(INK);feedback.setMinHeight(dp(44));feedback.setButtonTintList(ColorStateList.valueOf(GREEN));feedback.setTag("sync-result-cards");feedback.setChecked(sync.resultCards());feedback.setOnCheckedChangeListener((v,value)->sync.resultCards(value));sheet.panel.addView(feedback);sheet.dialog.setOnDismissListener(d->{if(tab==2&&!isDestroyed())render();});showSheet(sheet);
+        SyncSettings sync=syncSettings();if(sync==null||!sync.available())return;Sheet sheet=createSheet("同步请求设置","仅同步同服务器的其他账号");SyncControls checkin=new SyncControls(this,sync,SyncSettings.CHECKIN,null),answer=new SyncControls(this,sync,SyncSettings.ANSWER,null);sheet.panel.addView(checkin);gap(sheet.panel,8);sheet.panel.addView(answer);gap(sheet.panel,12);CheckBox subjective=new CheckBox(this);subjective.setText("主观题分别编辑答案");subjective.setTextColor(INK);subjective.setTextSize(13);subjective.setButtonTintList(ColorStateList.valueOf(GREEN));subjective.setChecked(sync.independentSubjective());subjective.setMinHeight(dp(44));subjective.setOnCheckedChangeListener((v,value)->{sync.independentSubjective(value);});sheet.panel.addView(subjective);gap(sheet.panel,8);CheckBox feedback=new CheckBox(this);feedback.setText("同步签到与答题结果使用卡片提示");feedback.setTextSize(13);feedback.setTextColor(INK);feedback.setMinHeight(dp(44));feedback.setButtonTintList(ColorStateList.valueOf(GREEN));feedback.setTag("sync-result-cards");feedback.setChecked(sync.resultCards());feedback.setOnCheckedChangeListener((v,value)->sync.resultCards(value));sheet.panel.addView(feedback);gap(sheet.panel,8);CheckBox concurrent=new CheckBox(this);concurrent.setText("并发发送同步请求（关闭时按顺序逐个发送）");concurrent.setTextSize(13);concurrent.setTextColor(INK);concurrent.setMinHeight(dp(44));concurrent.setButtonTintList(ColorStateList.valueOf(GREEN));concurrent.setTag("sync-concurrent");concurrent.setChecked(sync.concurrent());concurrent.setOnCheckedChangeListener((v,value)->sync.concurrent(value));sheet.panel.addView(concurrent);sheet.dialog.setOnDismissListener(d->{if(tab==2&&!isDestroyed())render();});showSheet(sheet);
     }
     private boolean accountOperationBlocked() { return scanningLesson||resolvingLessonScan||switchingAccount||batchCheckin!=null||locationSyncJob!=null||joining||checkingCredentials||downloading||pendingFormat!=null||checkingLocation||locationSubmitting; }
     private RainApi createSavedAccountClient(AccountStore.Account account) throws Exception {
@@ -1679,13 +1689,13 @@ public class MainActivity extends Activity {
         if(selected.isEmpty()||batchCheckin!=null||user==null) return;
         int account=accountEpoch,service=prefs.getInt("service",0); String current=AccountStore.key(service,user.optString("user_id")); List<AccountStore.Account> targets=new ArrayList<>(); for(AccountStore.Account item:selected) if(item.service==service&&!item.key.equals(current)&&accounts.get(item.key)!=null) targets.add(item); if(targets.isEmpty()) return;
         MultiAccountCheckin job=new MultiAccountCheckin(accounts,this::createSavedAccountClient); batchCheckin=job;
-        SyncSettings feedback=syncSettings();if(feedback!=null&&!feedback.resultCards()){
-            work(()->job.run(targets,service,id,(item,state)->{}),results->{if(batchCheckin==job)batchCheckin=null;if(account==accountEpoch&&!job.cancelled())toast(SyncFeedback.summary("签到",results,result->result.success));job.close();},e->{if(batchCheckin==job)batchCheckin=null;if(account==accountEpoch&&!job.cancelled())toast("本次同步签到未完成，请核对签到记录");job.close();});return;
+        SyncSettings feedback=syncSettings();boolean concurrent=feedback!=null&&feedback.concurrent();if(feedback!=null&&!feedback.resultCards()){
+            work(()->job.run(targets,service,id,null,concurrent,(item,state)->{}),results->{if(batchCheckin==job)batchCheckin=null;if(account==accountEpoch&&!job.cancelled())toast(SyncFeedback.summary("签到",results,result->result.success));job.close();},e->{if(batchCheckin==job)batchCheckin=null;if(account==accountEpoch&&!job.cancelled())toast("本次同步签到未完成，请核对签到记录");job.close();});return;
         }
-        Sheet sheet=createSheet("其他账号签到入课","取消将停止后续账号，已提交的签到不会撤销。"); java.util.Map<String,TextView> labels=new java.util.LinkedHashMap<>();
+        Sheet sheet=createSheet("其他账号签到入课",concurrent?"正在并发处理所选账号，取消将中止未完成请求。":"取消将停止后续账号，已提交的签到不会撤销。"); java.util.Map<String,TextView> labels=new java.util.LinkedHashMap<>();
         for(AccountStore.Account item:targets) { LinearLayout card=compactCard(); card.addView(text(item.name,15,INK,true)); gap(card,8); TextView state=text("等待处理",12,MUTED,false); card.addView(state); labels.put(item.key,state); sheet.panel.addView(card); gap(sheet.panel,10); }
         View close=sheet.close; sheet.dialog.setOnDismissListener(d -> { job.close(); if(batchCheckin==job) batchCheckin=null; }); showSheet(sheet);
-        work(() -> job.run(targets,service,id,(item,state) -> ui.post(() -> { if(account==accountEpoch&&sheet.dialog.isShowing()&&batchCheckin==job) labels.get(item.key).setText(state); })),results -> { if(batchCheckin==job) batchCheckin=null; if(sheet.dialog.isShowing()) close.setContentDescription("关闭其他账号签到入课"); },e -> { if(batchCheckin==job) batchCheckin=null; if(sheet.dialog.isShowing()) { close.setContentDescription("关闭其他账号签到入课"); toast("处理已停止，请查看各账号结果"); } });
+        work(() -> job.run(targets,service,id,null,concurrent,(item,state) -> ui.post(() -> { if(account==accountEpoch&&sheet.dialog.isShowing()&&batchCheckin==job) labels.get(item.key).setText(state); })),results -> { if(batchCheckin==job) batchCheckin=null; if(sheet.dialog.isShowing()) close.setContentDescription("关闭其他账号签到入课"); },e -> { if(batchCheckin==job) batchCheckin=null; if(sheet.dialog.isShowing()) { close.setContentDescription("关闭其他账号签到入课"); toast("处理已停止，请查看各账号结果"); } });
     }
     private void openCookieSettings() {
         if(cookieDialog!=null&&cookieDialog.isShowing()) return;
@@ -1740,6 +1750,46 @@ public class MainActivity extends Activity {
             String value; try { value=UserAgent.validate(input.getText().toString()); } catch(IllegalArgumentException e) { errorLabel.setText(e.getMessage()); return; }
             prefs.edit().putString(UserAgent.KEY,value).apply(); if(api!=null&&!api.isClosed()) api.setUserAgent(value); sheet.dialog.dismiss(); if(tab==2) render(); toast("User-Agent 已保存");
         })); gap(sheet.panel,10); sheet.panel.addView(button("恢复设备默认",false,() -> { prefs.edit().remove(UserAgent.KEY).apply(); if(api!=null&&!api.isClosed()) api.setUserAgent(UserAgent.deviceDefault()); sheet.dialog.dismiss(); if(tab==2) render(); toast("已恢复设备默认 User-Agent"); }));  showSheet(sheet); if(sheet.dialog.getWindow()!=null) sheet.dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+    private void openCheckinSettings() {
+        Sheet sheet=createSheet("签到与入课设置","自定义入课确认方式与入课签到 source，修改后对后续入课生效。");
+        CheckBox skipConfirm=new CheckBox(this); skipConfirm.setText("关闭入课二次确认（无缓存凭证时直接签到入课）"); skipConfirm.setTextColor(INK); skipConfirm.setTextSize(13); skipConfirm.setButtonTintList(ColorStateList.valueOf(GREEN)); skipConfirm.setMinHeight(dp(44)); skipConfirm.setTag("checkin-skip-confirm"); skipConfirm.setChecked(CheckinSettings.skipConfirm(prefs));
+        skipConfirm.setOnCheckedChangeListener((v,value) -> CheckinSettings.setSkipConfirm(prefs,value));
+        sheet.panel.addView(skipConfirm); gap(sheet.panel,8);
+        CheckBox privileged=new CheckBox(this); privileged.setText("开启特权签到（入课签到固定使用 source=91）"); privileged.setTextColor(INK); privileged.setTextSize(13); privileged.setButtonTintList(ColorStateList.valueOf(GREEN)); privileged.setMinHeight(dp(44)); privileged.setTag("checkin-privileged"); privileged.setChecked(CheckinSettings.privileged(prefs));
+        sheet.panel.addView(privileged); gap(sheet.panel,12);
+        TextView sourceHint=text("",11,MUTED,false); sheet.panel.addView(sourceHint); gap(sheet.panel,6);
+        android.widget.EditText sourceInput=loginField("自定义入课签到 source（默认 21）",false); sourceInput.setTag("checkin-custom-source"); sourceInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); sourceInput.setContentDescription("自定义入课签到 source"); sheet.panel.addView(sourceInput,lp(-1,48)); gap(sheet.panel,8);
+        TextView errorLabel=text("",12,0xffa35445,false); sheet.panel.addView(errorLabel); gap(sheet.panel,10);
+        Button saveSource=button("保存 source",true,() -> {}); saveSource.setTag("checkin-save-source"); sheet.panel.addView(saveSource); gap(sheet.panel,8);
+        Button resetSource=button("恢复默认 (21)",false,() -> {}); resetSource.setTag("checkin-reset-source"); sheet.panel.addView(resetSource);
+        Runnable syncSourceUi=() -> {
+            boolean priv=CheckinSettings.privileged(prefs);
+            sourceInput.setText(String.valueOf(priv?CheckinSettings.PRIVILEGED_SOURCE:CheckinSettings.customSource(prefs)));
+            sourceInput.setEnabled(!priv); saveSource.setEnabled(!priv); resetSource.setEnabled(!priv); errorLabel.setText("");
+            sourceHint.setText(priv?"已开启特权签到，固定使用 source=91（关闭后可修改自定义 source）":"自定义入课签到 source（默认 21，范围 1～9999）");
+        };
+        syncSourceUi.run();
+        privileged.setOnCheckedChangeListener((v,value) -> {
+            CheckinSettings.setPrivileged(prefs,value);
+            if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
+            syncSourceUi.run();
+        });
+        saveSource.setOnClickListener(v -> {
+            if(CheckinSettings.privileged(prefs)) return;
+            int value; try { value=CheckinSettings.parseSource(sourceInput.getText().toString()); } catch(IllegalArgumentException e) { errorLabel.setText(e.getMessage()); return; }
+            CheckinSettings.setCustomSource(prefs,value);
+            if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
+            errorLabel.setText(""); toast("入课签到 source 已保存为 "+value);
+        });
+        resetSource.setOnClickListener(v -> {
+            if(CheckinSettings.privileged(prefs)) return;
+            CheckinSettings.resetCustomSource(prefs);
+            if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
+            syncSourceUi.run(); toast("已恢复默认入课签到 source (21)");
+        });
+        sheet.dialog.setOnDismissListener(d -> { if(tab==2&&!isDestroyed()) render(); }); showSheet(sheet);
+        if(sheet.dialog.getWindow()!=null) sheet.dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
     private void guideRow(LinearLayout parent,String number,String title,String description) { if(parent.getChildCount()>0) gap(parent,12); LinearLayout r=row(); r.setGravity(Gravity.TOP); r.addView(pill(number,GREEN,PALE)); LinearLayout details=column(); details.setPadding(dp(12),0,0,0); details.addView(text(title,13,INK,true)); gap(details,4); details.addView(text(description,11,MUTED,false)); r.addView(details,new LinearLayout.LayoutParams(0,-2,1)); parent.addView(r); }
     private void logout() {
@@ -2021,7 +2071,7 @@ public class MainActivity extends Activity {
         }); dialog.show(); flow.start(); ui.post(flow.tick);
     }
 
-    private RainApi configureApi(RainApi client) { client.configure(lessonCache.session()); client.setUserAgent(UserAgent.current(prefs)); client.setDeviceInfo(UserAgent.deviceBrand(),UserAgent.deviceVersion()); return client; }
+    private RainApi configureApi(RainApi client) { client.configure(lessonCache.session()); client.setUserAgent(UserAgent.current(prefs)); client.setDeviceInfo(UserAgent.deviceBrand(),UserAgent.deviceVersion()); client.setCheckinSource(CheckinSettings.effectiveSource(prefs)); return client; }
     protected RainApi createLoginClient(int service,RainApi.CookieStorage storage) throws Exception { return new RainApi(service,storage); }
 
     private void rememberAccount(JSONObject profile,RainApi client) throws Exception {
@@ -2046,28 +2096,40 @@ public class MainActivity extends Activity {
             if(!info.signed&&Boolean.FALSE.equals(info.needed)) { toast("当前位置签到尚未开始或已结束"); return; }
             try { if(!info.signed)info.requireAvailable(); } catch(Exception e) { toast(error(e)); return; }
             if(tab!=1||dynamicView!=LIVE_READER) return;
-            Sheet sheet=createSheet(info.signed?"位置签到已确认":info.submitted?"等待签到确认":"位置签到",info.signed?"当前账号已签到，可为所选其他账号提交下面的坐标。":info.submitted?"本轮已提交位置，雨课堂尚未确认。刷新状态不会重复提交。":"默认使用课堂返回的坐标，可修改或在默认位置周围随机生成。"); locationDialog=sheet.dialog;
-            LinearLayout position=compactCard(),positionHeader=row(); positionHeader.addView(text(info.address.isEmpty()?"课堂默认位置":info.address,14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
-            final double[] randomRadius={50}; try { randomRadius[0]=LocationCoordinates.parseRadius(prefs.getString(LocationCoordinates.RADIUS_KEY,"50")); } catch(IllegalArgumentException ignored) {}
+            final double teacherRadius=info.effectiveRadius(); final double[] randomRadius={teacherRadius}; final boolean[] customRadius={false};
+            String savedRadius=prefs.getString(LocationCoordinates.RADIUS_KEY,null);
+            if(savedRadius!=null) try { randomRadius[0]=LocationCoordinates.parseRadius(savedRadius); customRadius[0]=true; } catch(IllegalArgumentException ignored) {}
             final Dialog[] radiusPicker={null};
+            java.util.function.Supplier<String> hintText=()->{ String l=LocationCoordinates.radiusLabel(randomRadius[0]); return customRadius[0]?"长按随机按钮修改距离 · 当前自定义范围 "+l+" 米":info.radius!=null?"长按随机按钮修改距离 · 默认老师设定范围 "+l+" 米":"长按随机按钮修改距离 · 服务端未返回范围，默认 "+l+" 米"; };
+            String defaultDesc="已默认在老师设定范围内随机生成坐标，可重新随机、手动修改或恢复中心位置。";
+            if(info.wouldBeLate||info.pastOfficialEnd) defaultDesc+=(info.wouldBeLate?"（当前提交可能记为迟到）":"（已过规定签到截止时间）");
+            Sheet sheet=createSheet(info.signed?"位置签到已确认":info.submitted?"等待签到确认":"位置签到",info.signed?"当前账号已签到，可为所选其他账号提交下面的坐标。":info.submitted?"本轮已提交位置，雨课堂尚未确认。刷新状态不会重复提交。":defaultDesc); locationDialog=sheet.dialog;
+            LinearLayout position=compactCard(),positionHeader=row(); positionHeader.addView(text(info.address.isEmpty()?"课堂默认位置":info.address,14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
             Button random=button("随机 "+LocationCoordinates.radiusLabel(randomRadius[0])+" 米",false,()->{}); random.setTextSize(11); random.setPadding(dp(8),0,dp(8),0); LinearLayout.LayoutParams randomParams=lp(88,36); randomParams.leftMargin=dp(8); positionHeader.addView(random,randomParams); position.addView(positionHeader); gap(position,8);
             position.addView(text(String.format(java.util.Locale.ROOT,"%.6f, %.6f",info.point.lat,info.point.lng),12,MUTED,false)); gap(position,12);
             LinearLayout fields=row(),latColumn=column(),lngColumn=column(); latColumn.addView(text("纬度",11,MUTED,false)); lngColumn.addView(text("经度",11,MUTED,false)); gap(latColumn,6); gap(lngColumn,6);
             android.widget.EditText latitude=loginField("纬度",false),longitude=loginField("经度",false);
             latitude.setTag("location-latitude"); longitude.setTag("location-longitude"); latitude.setContentDescription("签到纬度"); longitude.setContentDescription("签到经度");
             for(android.widget.EditText input:new android.widget.EditText[]{latitude,longitude}) { input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED); input.setTextSize(13); input.setPadding(dp(10),dp(10),dp(10),dp(10)); input.setSaveEnabled(false); }
-            latitude.setText(LocationCoordinates.format(info.point.lat)); longitude.setText(LocationCoordinates.format(info.point.lng)); latColumn.addView(latitude,lp(-1,46)); lngColumn.addView(longitude,lp(-1,46));
+            LocationCheckin.Point initialPoint=LocationCoordinates.random(info.point,randomRadius[0]);
+            latitude.setText(LocationCoordinates.format(initialPoint.lat)); longitude.setText(LocationCoordinates.format(initialPoint.lng)); latColumn.addView(latitude,lp(-1,46)); lngColumn.addView(longitude,lp(-1,46));
             fields.addView(latColumn,new LinearLayout.LayoutParams(0,-2,1)); LinearLayout.LayoutParams lngParams=new LinearLayout.LayoutParams(0,-2,1); lngParams.leftMargin=dp(10); fields.addView(lngColumn,lngParams); position.addView(fields); gap(position,10);
-            LinearLayout resetRow=row(); TextView hint=text("长按随机按钮修改距离 · 默认位置周围 "+LocationCoordinates.radiusLabel(randomRadius[0])+" 米",10,MUTED,false); resetRow.addView(hint,new LinearLayout.LayoutParams(0,-2,1)); TextView reset=text("恢复默认",11,GREEN,true); reset.setMinHeight(dp(36)); reset.setGravity(Gravity.CENTER); reset.setPadding(dp(8),0,0,0); reset.setOnClickListener(v->{ latitude.setText(LocationCoordinates.format(info.point.lat)); longitude.setText(LocationCoordinates.format(info.point.lng)); }); resetRow.addView(reset); position.addView(resetRow);
+            LinearLayout resetRow=row(); TextView hint=text(hintText.get(),10,MUTED,false); resetRow.addView(hint,new LinearLayout.LayoutParams(0,-2,1)); TextView reset=text("恢复默认",11,GREEN,true); reset.setMinHeight(dp(36)); reset.setGravity(Gravity.CENTER); reset.setPadding(dp(8),0,0,0); reset.setOnClickListener(v->{ latitude.setText(LocationCoordinates.format(info.point.lat)); longitude.setText(LocationCoordinates.format(info.point.lng)); }); resetRow.addView(reset); position.addView(resetRow);
             random.setOnClickListener(v->{ LocationCheckin.Point value=LocationCoordinates.random(info.point,randomRadius[0]); latitude.setText(LocationCoordinates.format(value.lat)); longitude.setText(LocationCoordinates.format(value.lng)); });
             random.setOnLongClickListener(v->{
                 if(!activeLocation(owner,lesson,revision)||!random.isEnabled()) return true;
-                Sheet editor=createSheet("随机距离","以课堂默认坐标为中心，距离单位为米，支持 1～10000 米。"); radiusPicker[0]=editor.dialog;
+                Sheet editor=createSheet("随机距离","默认使用老师设定范围（"+LocationCoordinates.radiusLabel(teacherRadius)+" 米），可自定义 1～10000 米。"); radiusPicker[0]=editor.dialog;
                 android.widget.EditText distance=loginField("随机距离（米）",false); distance.setTag("location-random-radius"); distance.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); distance.setText(LocationCoordinates.radiusLabel(randomRadius[0])); editor.panel.addView(distance,lp(-1,48)); gap(editor.panel,10); TextView validation=text("",12,0xffa35445,false); editor.panel.addView(validation); gap(editor.panel,10);
                 editor.panel.addView(button("保存距离",true,()-> {
                     if(!activeLocation(owner,lesson,revision)||locationDialog!=sheet.dialog||!sheet.dialog.isShowing()||!random.isEnabled()) { editor.dialog.dismiss(); return; }
-                    try { double value=LocationCoordinates.parseRadius(distance.getText().toString()); String label=LocationCoordinates.radiusLabel(value); prefs.edit().putString(LocationCoordinates.RADIUS_KEY,label).apply(); randomRadius[0]=value; random.setText("随机 "+label+" 米"); hint.setText("长按随机按钮修改距离 · 默认位置周围 "+label+" 米"); editor.dialog.dismiss(); } catch(IllegalArgumentException e) { validation.setText(e.getMessage()); }
-                }));  editor.dialog.setOnDismissListener(d->{ if(radiusPicker[0]==editor.dialog) radiusPicker[0]=null; }); showSheet(editor); return true;
+                    try { double value=LocationCoordinates.parseRadius(distance.getText().toString()); String label=LocationCoordinates.radiusLabel(value); prefs.edit().putString(LocationCoordinates.RADIUS_KEY,label).apply(); randomRadius[0]=value; customRadius[0]=true; random.setText("随机 "+label+" 米"); hint.setText(hintText.get()); editor.dialog.dismiss(); } catch(IllegalArgumentException e) { validation.setText(e.getMessage()); }
+                }));
+                gap(editor.panel,8);
+                editor.panel.addView(button("恢复老师范围",false,()-> {
+                    if(!activeLocation(owner,lesson,revision)||locationDialog!=sheet.dialog||!sheet.dialog.isShowing()||!random.isEnabled()) { editor.dialog.dismiss(); return; }
+                    prefs.edit().remove(LocationCoordinates.RADIUS_KEY).apply(); randomRadius[0]=teacherRadius; customRadius[0]=false; String label=LocationCoordinates.radiusLabel(teacherRadius); random.setText("随机 "+label+" 米"); hint.setText(hintText.get()); editor.dialog.dismiss();
+                }));
+                editor.dialog.setOnDismissListener(d->{ if(radiusPicker[0]==editor.dialog) radiusPicker[0]=null; }); showSheet(editor); return true;
             });
             for(View control:new View[]{latitude,longitude,random,reset}) control.setEnabled(!info.submitted||info.signed);
             sheet.panel.addView(position); gap(sheet.panel,16);
@@ -2101,10 +2163,10 @@ public class MainActivity extends Activity {
         },e -> { if(revision==locationRevision&&owner==api) { checkingLocation=false; toast(error(e)); } });
     }
     private void startOtherLocationSigns(RainApi owner,LocationCheckin info,LocationCheckin.Point coordinates,List<AccountStore.Account> selected,int revision){
-        if(selected.isEmpty()||locationSyncJob!=null||!foreground||!activeLocation(owner,info.lesson,revision))return;int epoch=accountEpoch,service=prefs.getInt("service",0);String active=AccountStore.key(service,user.optString("user_id"));MultiAccountLocations job=new MultiAccountLocations(accounts,this::createSavedAccountClient,locationSyncSubmitted);locationSyncJob=job;SyncSettings settings=syncSettings();Sheet feedback=settings!=null&&settings.resultCards()?createSheet("同步位置签到","依次查询所选账号，已确认的签到不会重复提交。"):null;java.util.Map<String,TextView> labels=new java.util.LinkedHashMap<>();
+        if(selected.isEmpty()||locationSyncJob!=null||!foreground||!activeLocation(owner,info.lesson,revision))return;int epoch=accountEpoch,service=prefs.getInt("service",0);String active=AccountStore.key(service,user.optString("user_id"));MultiAccountLocations job=new MultiAccountLocations(accounts,this::createSavedAccountClient,locationSyncSubmitted);locationSyncJob=job;SyncSettings settings=syncSettings();boolean concurrent=settings!=null&&settings.concurrent();Sheet feedback=settings!=null&&settings.resultCards()?createSheet("同步位置签到",concurrent?"并发查询所选账号，已确认的签到不会重复提交。":"依次查询所选账号，已确认的签到不会重复提交。"):null;java.util.Map<String,TextView> labels=new java.util.LinkedHashMap<>();
         if(feedback!=null){locationSyncDialog=feedback.dialog;for(AccountStore.Account account:selected){feedback.panel.addView(text(account.name,15,INK,true));TextView state=text("等待处理",12,MUTED,false);labels.put(account.key,state);feedback.panel.addView(state);gap(feedback.panel,12);}feedback.dialog.setOnDismissListener(d->{job.close();if(locationSyncJob==job)locationSyncJob=null;if(locationSyncDialog==feedback.dialog)locationSyncDialog=null;});showSheet(feedback);}
         java.util.function.BooleanSupplier valid=()->locationSyncJob==job&&epoch==accountEpoch&&foreground&&tab==1&&dynamicView==LIVE_READER&&activeLocation(owner,info.lesson,revision);
-        work(()->job.run(selected,service,active,info,coordinates,owner::locationInfo,valid,(account,state)->ui.post(()->{if(valid.getAsBoolean()&&feedback!=null&&labels.containsKey(account.key))labels.get(account.key).setText(state);})),results->{boolean show=valid.getAsBoolean()&&!job.cancelled();if(locationSyncJob==job)locationSyncJob=null;if(show){String summary=SyncFeedback.summary("位置签到",results,result->result.success);if(feedback==null)toast(summary);else{gap(feedback.panel,8);feedback.panel.addView(text(summary,13,GREEN,true));}}job.close();},error->{if(locationSyncJob==job)locationSyncJob=null;job.close();if(epoch==accountEpoch)toast("同步位置签到未完成，请重新查询状态");});
+        work(()->job.run(selected,service,active,info,coordinates,owner::locationInfo,valid,concurrent,(account,state)->ui.post(()->{if(valid.getAsBoolean()&&feedback!=null&&labels.containsKey(account.key))labels.get(account.key).setText(state);})),results->{boolean show=valid.getAsBoolean()&&!job.cancelled();if(locationSyncJob==job)locationSyncJob=null;if(show){String summary=SyncFeedback.summary("位置签到",results,result->result.success);if(feedback==null)toast(summary);else{gap(feedback.panel,8);feedback.panel.addView(text(summary,13,GREEN,true));}}job.close();},error->{if(locationSyncJob==job)locationSyncJob=null;job.close();if(epoch==accountEpoch)toast("同步位置签到未完成，请重新查询状态");});
     }
     private void downloadOptions() {
         JSONObject shown=readerPresentation();

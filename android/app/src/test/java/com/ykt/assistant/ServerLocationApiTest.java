@@ -38,4 +38,7 @@ public class ServerLocationApiTest {
     @Test public void businessFailureNeverBecomesSuccessfulSignIn() throws Exception {
         try(MockWebServer server=new MockWebServer(); RainApi api=enter(server)) { LocationCheckin info=plan(api,server,pending); server.enqueue(json(pending)); server.enqueue(json("{\"code\":45001,\"msg\":\"签到已结束\"}")); try { api.submitServerLocation(info); fail(); } catch(RainApi.Failure e) { assertEquals(45001,e.code); } server.takeRequest(); assertEquals("POST",server.takeRequest().getMethod()); assertEquals(4,server.getRequestCount()); }
     }
+    @Test public void serviceUnavailableWithZeroRetryAfterNeverReplaysLocationSubmit() throws Exception {
+        try(MockWebServer server=new MockWebServer(); RainApi api=enter(server)) { LocationCheckin info=plan(api,server,pending); server.enqueue(json(pending)); server.enqueue(new MockResponse().setResponseCode(503).setHeader("Retry-After","0")); server.enqueue(json("{\"code\":0}")); try { api.submitServerLocation(info); fail(); } catch(RainApi.Failure e) { assertEquals(503,e.code); } server.takeRequest(); assertEquals("POST",server.takeRequest().getMethod()); assertEquals(4,server.getRequestCount()); }
+    }
 }

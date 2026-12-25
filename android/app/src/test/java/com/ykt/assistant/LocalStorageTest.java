@@ -62,5 +62,11 @@ public class LocalStorageTest {
     @Test public void TamperedCredentialCannotBeRestored() throws Exception {
         RainApi.LessonStorage store=cache.session(); store.write("host","account","lesson",credentials()); File file=directory.listFiles()[0]; byte[] bytes=Files.readAllBytes(file.toPath()); bytes[bytes.length-1]^=1; Files.write(file.toPath(),bytes); assertNull(store.read("host","account","lesson")); assertTrue(file.exists());
     }
+    @Test public void identityIdPersistsEncryptedAlongsideLessonCredentials() throws Exception {
+        cache.session().write("changjiang.yuketang.cn","account-a","lesson-id",RainApi.object("bearer","b1","lessonToken","t1","identityId","student-identity-42"));
+        File[] files=directory.listFiles(); assertEquals(1,files.length); String disk=new String(Files.readAllBytes(files[0].toPath()),StandardCharsets.UTF_8); assertFalse(disk.contains("student-identity-42"));
+        JSONObject restored=new LessonCache(directory,prefs,crypto,clock::get).session().read("changjiang.yuketang.cn","account-a","lesson-id");
+        assertNotNull(restored); assertEquals("student-identity-42",restored.optString("identityId",""));
+    }
 
 }

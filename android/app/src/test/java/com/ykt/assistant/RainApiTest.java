@@ -36,6 +36,7 @@ public class RainApiTest {
             assertEquals("9007199254740993",api.user().optString("user_id"));
             join(s); api.checkin("lesson"); RecordedRequest check=s.takeRequest(); assertEquals("9007199254740993",check.getHeader("x-uid")); assertNull(check.getHeader("Authorization"));
             JSONObject b=new JSONObject(check.getBody().readUtf8()); assertEquals("lesson",b.getString("lessonId")); assertEquals(21,b.getInt("source")); assertTrue(b.getBoolean("joinIfNotIn"));
+            api.setCheckinSource(91); join(s); api.checkin("lesson-priv"); assertEquals(91,new JSONObject(s.takeRequest().getBody().readUtf8()).getInt("source")); api.setCheckinSource(21);
             s.enqueue(response("{\"signed\":true}")); api.locationStatus(); assertEquals("Bearer http-token",s.takeRequest().getHeader("Authorization"));
             RainApi restored=new RainApi(s.url("/"),store); assertTrue(restored.hasCookies());
             try { restored.locationStatus(); fail(); } catch(RainApi.Failure e) { assertEquals(409,e.code); }
@@ -60,7 +61,7 @@ public class RainApiTest {
         try(MockWebServer server=new MockWebServer()) { server.start(); RainApi api=new RainApi(server.url("/"),new Store()); join(server); api.checkin("lesson"); server.takeRequest();
             String state="{\"needLocationSignIn\":true,\"signed\":false,\"session\":{\"centerLat\":31.234,\"centerLng\":121.456}}";
             server.enqueue(response(state)); LocationCheckin info=api.locationInfo(); server.takeRequest(); server.enqueue(response(state)); server.enqueue(response("{\"code\":0}")); server.enqueue(response("{\"signed\":true}")); assertTrue(api.submitServerLocation(info).signed);
-            assertEquals("GET",server.takeRequest().getMethod()); RecordedRequest post=server.takeRequest(); JSONObject body=new JSONObject(post.getBody().readUtf8()); assertEquals("/api/v3/lesson/location-checkin/submit",post.getPath()); assertEquals(31.234,body.getDouble("lat"),0); assertEquals("lesson",body.getString("lessonId")); assertEquals(54,body.getInt("source")); assertEquals("GET",server.takeRequest().getMethod()); api.close();
+            assertEquals("GET",server.takeRequest().getMethod()); RecordedRequest post=server.takeRequest(); JSONObject body=new JSONObject(post.getBody().readUtf8()); assertEquals("/api/v3/lesson/location-checkin/submit",post.getPath()); assertEquals("31.234",body.get("lat")); assertEquals("121.456",body.get("lng")); assertEquals("lesson",body.getString("lessonId")); assertEquals(27,body.getInt("source")); assertEquals("GET",server.takeRequest().getMethod()); api.close();
         }
     }
     @Test public void directWebSocketUsesLessonTokenAndDiscoversPresentation() throws Exception {
@@ -246,7 +247,8 @@ public class RainApiTest {
         try(MockWebServer server=new MockWebServer()) {
             server.start(); Lessons lessons=new Lessons(); RainApi first=new RainApi(server.url("/"),new Store()); first.configure(lessons); profile(server); first.profile(); server.takeRequest(); join(server); first.checkin("remembered"); server.takeRequest(); first.close();
             RainApi second=new RainApi(server.url("/"),new Store()); second.configure(lessons); profile(server); second.profile(); server.takeRequest(); int before=server.getRequestCount(); assertTrue(second.restoreLesson("remembered")); assertEquals(before,server.getRequestCount());
-            server.enqueue(response("{\"signed\":true}")); second.locationStatus(); assertEquals("Bearer http-token",server.takeRequest().getHeader("Authorization"));
+            server.enqueue(response("{\"signed\":true}").setHeader("set-auth","Bearer refreshed-token")); second.locationStatus(); assertEquals("Bearer http-token",server.takeRequest().getHeader("Authorization"));
+            assertEquals("refreshed-token",lessons.read(second.host(),second.user().optString("user_id"),"remembered").getString("bearer"));
             CountDownLatch received=new CountDownLatch(1); List<JSONObject> hello=new ArrayList<>(); server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() { @Override public void onMessage(WebSocket ws,String value) { try { hello.add(new JSONObject(value)); received.countDown(); } catch(Exception e) { throw new AssertionError(e); } } })); second.connect(e -> {}); assertTrue(received.await(5,TimeUnit.SECONDS)); assertEquals("ws-token",hello.get(0).getString("auth")); assertEquals("remembered",hello.get(0).getString("lessonid")); second.close();
         }
     }

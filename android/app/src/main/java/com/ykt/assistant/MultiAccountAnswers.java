@@ -37,38 +37,59 @@ final class MultiAccountAnswers {
         }
     }
     final class Job implements AutoCloseable {
-        private final AtomicBoolean cancelled=new AtomicBoolean(),started=new AtomicBoolean();private volatile RainApi client;
-        List<Result> run(Plan plan,List<Task> tasks,BooleanSupplier current,Progress progress){
-            if(!started.compareAndSet(false,true))throw new IllegalStateException("操作已开始");List<Result> results=new ArrayList<>();Set<String> seen=new HashSet<>();
-            for(Task task:tasks){
-                if(cancelled.get()||!current.getAsBoolean()||!plan.valid())break;
-                AccountStore.Account a=task.account;RainApi api=null;boolean sent=false;
-                try{
-                    if(a.service!=service||a.key.equals(active)||!seen.add(a.key))throw new Exception("账号服务器不一致、当前账号或重复选择");
-                    AccountStore.Account latest=store.get(a.key);if(latest==null||!latest.uid.equals(a.uid)||latest.service!=service)throw new Exception("该账号已移除，请重新选择");
-                    synchronized(plan.origin.otherAnswerSuccess){if(plan.origin.otherAnswerSuccess.contains(plan.key(a.key)))throw new Exception("该账号本题本轮已在本机提交成功，已跳过");}
-                    plan.prepare(task.text);progress.update(a,"正在校验账号与课堂…");api=factory.open(latest);client=api;
-                    if(cancelled.get()){api.cancel();break;}
-                    JSONObject profile=api.profile();if(!a.uid.equals(profile.optString("user_id")))throw new Exception("账号身份不符，请重新登录");
-                    api.promoteSession(store.storage(a.key));
+        private final AtomicBoolean cancelled=new AtomicBoolean(),started=new AtomicBoolean();
+        private final Set<RainApi> activeClients=java.util.concurrent.ConcurrentHashMap.newKeySet();
+        List<Result> run(Plan plan,List<Task> tasks,BooleanSupplier current,Progress progress){return run(plan,tasks,current,false,progress);}
+        List<Result> run(Plan plan,List<Task> tasks,BooleanSupplier current,boolean concurrent,Progress progress){
+            if(!started.compareAndSet(false,true))throw new IllegalStateException("操作已开始");
+            List<Result> results=new ArrayList<>();Set<String> seen=java.util.concurrent.ConcurrentHashMap.newKeySet();
+            if(!concurrent||tasks.size()<=1){
+                for(Task task:tasks){
                     if(cancelled.get()||!current.getAsBoolean()||!plan.valid())break;
-                    if(!api.restoreLesson(plan.origin.lesson,cancelled::get))throw new Exception("未找到该账号的课堂凭证，请先为该账号签到入课");
-                    if(cancelled.get()||!current.getAsBoolean()||!plan.valid())break;
-                    JSONObject deck=api.quizPresentation(plan.origin.lesson,plan.source.presentation);LessonQuiz remote=new LessonQuiz(plan.origin.lesson,System::currentTimeMillis,android.os.SystemClock::elapsedRealtime);remote.deck(plan.source.presentation,deck);LessonQuiz.Question question=remote.get(plan.id);
-                    if(question==null||!plan.shape.equals(LessonQuiz.answerShape(question)))throw new Exception("该账号取得的题目或选项不一致，未提交");
-                    if(cancelled.get()||!current.getAsBoolean()||!plan.valid()||store.get(a.key)==null)break;
-                    List<AnswerImage> images=new ArrayList<>();for(AnswerImage photo:plan.frozen.get(plan.id).images){if(cancelled.get()||!current.getAsBoolean()||!plan.valid())break;progress.update(a,"正在上传答案图片 "+(images.size()+1)+" / "+plan.frozen.get(plan.id).images.size());images.add(api.uploadAnswerImage(photo,()->cancelled.get()||!current.getAsBoolean()||!plan.valid()));}if(cancelled.get()||!current.getAsBoolean()||!plan.valid())break;LessonQuiz.Submission submission=images.isEmpty()?plan.prepare(task.text):plan.prepareWithImages(task.text,images);progress.update(a,submission.retry?"正在补交…":"正在提交…");
-                    // Cancellation can stop later work; an already sent request may have reached the server.
-                    if(cancelled.get()||!current.getAsBoolean()||!plan.valid())break;sent=true;api.submitAnswer(submission);
-                    synchronized(plan.origin.otherAnswerSuccess){plan.origin.otherAnswerSuccess.add(plan.key(a.key));}
-                    results.add(new Result(a,true,"提交成功"));progress.update(a,"提交成功");
-                }catch(Exception e){if(cancelled.get())break;String message=e instanceof RainApi.Failure?e.getMessage():sent?"提交未确认，请核对官方记录后再重试":safe(e);results.add(new Result(a,false,message));progress.update(a,message);}
-                finally{if(api!=null)api.close();client=null;}
+                    boolean okKey=task.account.service==service&&!task.account.key.equals(active)&&seen.add(task.account.key);
+                    Result r=runOne(plan,task,okKey,current,progress);
+                    if(r!=null)results.add(r);
+                }
+                return results;
             }
+            java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(Math.min(tasks.size(),4));
+            try{
+                List<java.util.concurrent.Future<Result>> futures=new ArrayList<>();
+                for(Task task:tasks){
+                    boolean okKey=task.account.service==service&&!task.account.key.equals(active)&&seen.add(task.account.key);
+                    futures.add(pool.submit(()->runOne(plan,task,okKey,current,progress)));
+                }
+                for(java.util.concurrent.Future<Result> f:futures){try{Result r=f.get();if(r!=null)results.add(r);}catch(Exception ignored){}}
+            }finally{pool.shutdownNow();}
             return results;
         }
+        private Result runOne(Plan plan,Task task,boolean okKey,BooleanSupplier current,Progress progress){
+            if(cancelled.get()||!current.getAsBoolean()||!plan.valid())return null;
+            AccountStore.Account a=task.account;RainApi api=null;boolean sent=false;
+            try{
+                if(!okKey)throw new Exception("账号服务器不一致、当前账号或重复选择");
+                AccountStore.Account latest=store.get(a.key);if(latest==null||!latest.uid.equals(a.uid)||latest.service!=service)throw new Exception("该账号已移除，请重新选择");
+                synchronized(plan.origin.otherAnswerSuccess){if(plan.origin.otherAnswerSuccess.contains(plan.key(a.key)))throw new Exception("该账号本题本轮已在本机提交成功，已跳过");}
+                plan.prepare(task.text);progress.update(a,"正在校验账号与课堂…");api=factory.open(latest);activeClients.add(api);
+                if(cancelled.get()){api.cancel();return null;}
+                JSONObject profile=api.profile();if(!a.uid.equals(profile.optString("user_id")))throw new Exception("账号身份不符，请重新登录");
+                api.promoteSession(store.storage(a.key));
+                if(cancelled.get()||!current.getAsBoolean()||!plan.valid())return null;
+                if(!api.restoreLesson(plan.origin.lesson,cancelled::get))throw new Exception("未找到该账号的课堂凭证，请先为该账号签到入课");
+                if(cancelled.get()||!current.getAsBoolean()||!plan.valid())return null;
+                JSONObject deck=api.quizPresentation(plan.origin.lesson,plan.source.presentation);LessonQuiz remote=new LessonQuiz(plan.origin.lesson,System::currentTimeMillis,android.os.SystemClock::elapsedRealtime);remote.deck(plan.source.presentation,deck);LessonQuiz.Question question=remote.get(plan.id);
+                if(question==null||!plan.shape.equals(LessonQuiz.answerShape(question)))throw new Exception("该账号取得的题目或选项不一致，未提交");
+                if(cancelled.get()||!current.getAsBoolean()||!plan.valid()||store.get(a.key)==null)return null;
+                List<AnswerImage> images=new ArrayList<>();for(AnswerImage photo:plan.frozen.get(plan.id).images){if(cancelled.get()||!current.getAsBoolean()||!plan.valid())return null;progress.update(a,"正在上传答案图片 "+(images.size()+1)+" / "+plan.frozen.get(plan.id).images.size());images.add(api.uploadAnswerImage(photo,()->cancelled.get()||!current.getAsBoolean()||!plan.valid()));}if(cancelled.get()||!current.getAsBoolean()||!plan.valid())return null;LessonQuiz.Submission submission=images.isEmpty()?plan.prepare(task.text):plan.prepareWithImages(task.text,images);progress.update(a,submission.retry?"正在补交…":"正在提交…");
+                // Cancellation can stop later work; an already sent request may have reached the server.
+                if(cancelled.get()||!current.getAsBoolean()||!plan.valid())return null;sent=true;api.submitAnswer(submission);
+                synchronized(plan.origin.otherAnswerSuccess){plan.origin.otherAnswerSuccess.add(plan.key(a.key));}
+                progress.update(a,"提交成功");return new Result(a,true,"提交成功");
+            }catch(Exception e){if(cancelled.get())return null;String message=e instanceof RainApi.Failure?e.getMessage():sent?"提交未确认，请核对官方记录后再重试":safe(e);progress.update(a,message);return new Result(a,false,message);}
+            finally{if(api!=null){activeClients.remove(api);api.close();}}
+        }
         boolean cancelled(){return cancelled.get();}
-        @Override public void close(){cancelled.set(true);RainApi api=client;if(api!=null)api.cancel();}
+        @Override public void close(){cancelled.set(true);for(RainApi api:activeClients)api.cancel();}
     }
     private static String safe(Exception e){String message=e.getMessage();return message!=null&&(message.contains("题目")||message.contains("账号")||message.contains("课堂凭证")||message.contains("时限")||message.contains("答案")||message.contains("请选择")||message.contains("请填写")||message.contains("选项")||message.contains("补交"))?message:"账号校验或题目加载失败，请重新登录后重试";}
 }

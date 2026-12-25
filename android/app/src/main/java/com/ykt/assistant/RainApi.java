@@ -40,7 +40,10 @@ public class RainApi implements AutoCloseable {
     private LessonStorage lessonStorage;
     void configure(LessonStorage storage) { lessonStorage=storage; }
     private volatile String userAgent="Android",deviceBrand="Android",deviceVersion="Android";
+    private volatile int checkinSource=CheckinSettings.DEFAULT_SOURCE;
     public void setUserAgent(String value) { userAgent=UserAgent.validate(value); }
+    public void setCheckinSource(int value) { if(value<1||value>9999) throw new IllegalArgumentException("签到 source 须在 1 到 9999 之间"); checkinSource=value; }
+    public int checkinSource() { return checkinSource; }
     void setDeviceInfo(String brand,String version) { deviceBrand=UserAgent.component(brand,"Android"); deviceVersion=UserAgent.component(version,"Android"); }
     public interface Events { void receive(JSONObject event); }
     public static class Failure extends IOException {
@@ -176,15 +179,9 @@ public class RainApi implements AutoCloseable {
         synchronized(lifecycle) { if(expectedRound!=null&&expectedRound!=locationRound) throw new Failure("位置签到轮次已变化，请重新查询",409); if(expectedLesson!=null&&(!expectedLesson.equals(lessonId)||!java.util.Objects.equals(expectedBearer,bearer))) throw new Failure("课堂已切换，请重新进入课堂",409); requestedLesson=lessonId; requestedBearer=bearer; r=headers(url,classroom); }
         if(body!=null) {
             RequestBody encoded=RequestBody.create(body.toString(),JSON);
-            if(path.startsWith("/api/v3/lesson/problem/")) {
-                // A manual answer must never be replayed by a transport follow-up (e.g. 503 Retry-After:0).
-                encoded=new RequestBody() {
-                    private final RequestBody delegate=RequestBody.create(body.toString(),JSON);
-                    @Override public okhttp3.MediaType contentType() { return delegate.contentType(); }
-                    @Override public long contentLength() throws java.io.IOException { return delegate.contentLength(); }
-                    @Override public void writeTo(okio.BufferedSink sink) throws java.io.IOException { delegate.writeTo(sink); }
-                    @Override public boolean isOneShot() { return true; }
-                };
+            if(path.startsWith("/api/v3/lesson/problem/")||path.equals("/api/v3/lesson/location-checkin/submit")) {
+                // A manual answer or location check-in must never be replayed by a transport follow-up (e.g. 503 Retry-After:0).
+                encoded=oneShot(encoded);
             }
             r.post(encoded);
         }
@@ -203,12 +200,14 @@ public class RainApi implements AutoCloseable {
             }
             if(closed) throw new Failure("登录会话已退出，请重新扫码",401);
             String nextAuth=response.header("set-auth");
-            if(nextAuth!=null&&!nextAuth.trim().isEmpty()) {
+            boolean bearerUpdated=false;
+            if(classroom&&nextAuth!=null&&!nextAuth.trim().isEmpty()) {
                 String normalized=nextAuth.trim().replaceFirst("(?i)^Bearer\\s+","");
                 if(!normalized.isEmpty()) synchronized(lifecycle) {
-                    if(!closed&&requestedLesson!=null&&requestedLesson.equals(lessonId)&&java.util.Objects.equals(requestedBearer,bearer)) bearer=normalized;
+                    if(!closed&&requestedLesson!=null&&requestedLesson.equals(lessonId)&&java.util.Objects.equals(requestedBearer,bearer)&&!normalized.equals(bearer)) { bearer=normalized; bearerUpdated=true; }
                 }
             }
+            if(bearerUpdated) saveLesson();
             return new Result(data,nextAuth);
         } catch(java.net.SocketTimeoutException e) { throw new Failure("连接雨课堂超时，请重试",504); }
         catch(java.io.IOException e) { throw e; }
@@ -334,7 +333,7 @@ public class RainApi implements AutoCloseable {
     public void checkin(String id) throws Exception { checkin(id,null); }
     public void checkin(String id,String ticket) throws Exception {
         require(id,"课堂 ID");
-        JSONObject payload=object("source",21,"lessonId",id,"joinIfNotIn",true);
+        JSONObject payload=object("source",checkinSource,"lessonId",id,"joinIfNotIn",true);
         if(ticket!=null&&!ticket.isEmpty()) payload.put("ticket",ticket);
         Result result=call("/api/v3/lesson/checkin",payload,false);
         JSONObject checkinData=result.json.getJSONObject("data");
@@ -372,17 +371,19 @@ public class RainApi implements AutoCloseable {
             LocationCheckin fresh=locationInfo(id,auth); if(fresh.signed) return fresh; fresh.requireAvailable();
             if(!fresh.sameTarget(expected)) throw new Failure("签到轮次或位置已变化，请重新查询确认",409);
             if(fresh.submitted) return fresh;
-            call("/api/v3/lesson/location-checkin/submit",object("lat",coordinates.lat,"lng",coordinates.lng,"lessonId",id,"source",54,"address",fresh.address),true,id,auth,fresh.round);
+            call("/api/v3/lesson/location-checkin/submit",object("lat",Double.toString(coordinates.lat),"lng",Double.toString(coordinates.lng),"lessonId",id,"source",27,"address",fresh.address),true,id,auth,fresh.round);
             synchronized(lifecycle) { submittedLocations.add(fresh.key()); }
             return locationInfo(id,auth);
         }
     }
     private void locationEvent(String id,JSONObject event) throws Exception {
-        String op=event.optString("op"); boolean end=op.equals("locationcheckinend")||op.equals("lessonfinished")||event.optString("message").equals("lesson finished");
-        if(!op.equals("locationcheckinext")&&!end) return;
+        String op=event.optString("op"),code=event.optString("code");
+        boolean start=op.equals("locationcheckinext")||"location_checkin_need_sign".equals(code);
+        boolean end=op.equals("locationcheckinend")||op.equals("lessonfinished")||event.optString("message").equals("lesson finished");
+        if(!start&&!end) return;
         synchronized(lifecycle) {
             if(!id.equals(lessonId)||closed) return; locationRound++; locationEventLesson=id; submittedLocations.clear(); locationEnded=end; locationEvent=null;
-            if(!end) { JSONObject data=event.optJSONObject("data"); if(data==null) data=event; locationEvent=object("centerLat",data.opt("centerLat"),"centerLng",data.opt("centerLng"),"address",data.optString("address","")); }
+            if(!end) { JSONObject data=event.optJSONObject("data"); if(data==null) data=event; locationEvent=object("centerLat",data.opt("centerLat"),"centerLng",data.opt("centerLng"),"radiusM",data.opt("radiusM"),"radius",data.opt("radius"),"range",data.opt("range"),"distance",data.opt("distance"),"locationName",data.optString("locationName",""),"address",data.optString("address","")); }
         }
     }
     public JSONObject fetchPresentation() throws Exception {

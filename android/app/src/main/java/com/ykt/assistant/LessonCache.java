@@ -51,7 +51,7 @@ final class LessonCache {
             @Override public void write(String host,String uid,String lesson,JSONObject credentials) throws Exception {
                 synchronized(lock) {
                     if(lease!=generation.get()) return; if(!directory.isDirectory()&&!directory.mkdirs()) throw new java.io.IOException("课堂缓存目录不可用");
-                    String scope=scope(host,uid,lesson); JSONObject data=RainApi.object("host",host,"uid",uid,"lesson",lesson,"savedAt",clock.getAsLong(),"bearer",credentials.getString("bearer"),"lessonToken",credentials.getString("lessonToken"));
+                    String scope=scope(host,uid,lesson); JSONObject data=RainApi.object("host",host,"uid",uid,"lesson",lesson,"savedAt",clock.getAsLong(),"bearer",credentials.getString("bearer"),"lessonToken",credentials.getString("lessonToken"),"identityId",credentials.optString("identityId",""));
                     byte[] encrypted=crypto.seal(data.toString().getBytes(StandardCharsets.UTF_8),scope.getBytes(StandardCharsets.UTF_8)); if(lease!=generation.get()) return;
                     AtomicFile target=new AtomicFile(file(scope)); FileOutputStream output=null;
                     try { output=target.startWrite(); output.write(encrypted); if(lease!=generation.get()) { target.failWrite(output); return; } target.finishWrite(output); }

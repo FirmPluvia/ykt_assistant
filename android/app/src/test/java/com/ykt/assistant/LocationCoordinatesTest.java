@@ -16,10 +16,11 @@ public class LocationCoordinatesTest {
         java.util.Locale before=java.util.Locale.getDefault(); try {java.util.Locale.setDefault(java.util.Locale.GERMANY);assertEquals("-31.250000",LocationCoordinates.format(center.lat));} finally {java.util.Locale.setDefault(before);}
     }
     static double distance(LocationCheckin.Point a,LocationCheckin.Point b) { double p=Math.toRadians(b.lat-a.lat),q=Math.toRadians(b.lng-a.lng); double h=Math.sin(p/2)*Math.sin(p/2)+Math.cos(Math.toRadians(a.lat))*Math.cos(Math.toRadians(b.lat))*Math.sin(q/2)*Math.sin(q/2);return 2*LocationCoordinates.EARTH_METRES*Math.asin(Math.sqrt(Math.max(0,Math.min(1,h)))); }
-    @Test public void configurableRadiusSupportsBoundsAndSerializedPointsStayInsideRange() {
+    @Test public void configurableAndTeacherRadiusSupportBoundsAndSerializedPointsStayInsideRange() {
         assertEquals(50.5,LocationCoordinates.parseRadius("50.5"),0);assertEquals("500",LocationCoordinates.radiusLabel(500));
         for(String invalid:new String[]{"0","-1","10001","NaN",""})try{LocationCoordinates.parseRadius(invalid);fail();}catch(IllegalArgumentException expected){}
+        for(double invalid:new double[]{-1,Double.NaN,Double.POSITIVE_INFINITY})try{LocationCoordinates.random(new LocationCheckin.Point(31.25,121.5),invalid,0.5,0.5);fail();}catch(IllegalArgumentException expected){}
         LocationCheckin.Point center=new LocationCheckin.Point(31.25,179.9999);
-        for(double radius:new double[]{1,50,500,10000})for(int i=0;i<=30;i++){LocationCheckin.Point q=LocationCoordinates.random(center,radius,i/30.0,i/31.0);q=LocationCoordinates.parse(LocationCoordinates.format(q.lat),LocationCoordinates.format(q.lng));assertTrue(distance(center,q)<=radius);}
+        for(double radius:new double[]{1,50,120,500,10000})for(int i=0;i<=30;i++){LocationCheckin.Point q=LocationCoordinates.random(center,radius,i/30.0,i/31.0);q=LocationCoordinates.parse(LocationCoordinates.format(q.lat),LocationCoordinates.format(q.lng));assertTrue(distance(center,q)<=radius);}
     }
 }

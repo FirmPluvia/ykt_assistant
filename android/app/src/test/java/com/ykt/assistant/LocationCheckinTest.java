@@ -11,4 +11,12 @@ public class LocationCheckinTest {
     @Test public void invalidNumbersAreNotConvertedIntoLocations() throws Exception { for(String raw:new String[]{"{\"lat\":91,\"lng\":120}","{\"lat\":31,\"lng\":181}","{\"lat\":\"NaN\",\"lng\":120}","{\"lat\":\"Infinity\",\"lng\":120}","{\"lat\":true,\"lng\":120}"}) assertNull(parse(raw,null).point); }
     @Test public void unavailableOrIncompleteStateHasExplicitError() throws Exception { for(String raw:new String[]{"{\"needLocationSignIn\":true}","{\"needLocationSignIn\":false,\"lat\":1,\"lng\":2}","{\"lat\":1,\"lng\":2}"}) try { parse(raw,null).requireAvailable(); fail(); } catch(RainApi.Failure e) { assertTrue(e.getMessage().length()>5); } }
     @Test public void signedVariantsAndTargetIdentityAreSupported() throws Exception { assertTrue(parse("{\"signed\":1}",null).signed); assertTrue(parse("{\"signed\":\"true\"}",null).signed); LocationCheckin a=parse("{\"lat\":1,\"lng\":2}",null),b=parse("{\"lat\":1,\"lng\":3}",null); assertTrue(a.sameTarget(a)); assertFalse(a.sameTarget(b)); assertTrue(a.submitted(true).submitted); }
+    @Test public void teacherRadiusLocationNameAndEligibilityFlagsAreParsed() throws Exception {
+        LocationCheckin info=parse("{\"data\":{\"needLocationSignIn\":true,\"canSign\":true,\"wouldBeLate\":true,\"pastOfficialEnd\":true,\"session\":{\"centerLat\":31.25,\"centerLng\":121.5,\"radiusM\":120,\"startMs\":1789133627000,\"version\":2,\"locationName\":\"三教 201\"}}}",null);
+        assertEquals(120.0,info.effectiveRadius(),0); assertEquals("三教 201",info.address); assertEquals("1789133627000:2",info.sessionId); assertTrue(info.wouldBeLate); assertTrue(info.pastOfficialEnd); info.requireAvailable();
+        assertEquals(80.5,parse("{\"lat\":31.25,\"lng\":121.5}", "{\"centerLat\":31.25,\"centerLng\":121.5,\"radiusM\":\"80.5\"}").effectiveRadius(),0);
+        assertNull(parse("{\"lat\":31.25,\"lng\":121.5,\"radiusM\":0}",null).radius);
+        assertEquals(50.0,parse("{\"lat\":31.25,\"lng\":121.5,\"radius\":-10}",null).effectiveRadius(),0);
+        try { parse("{\"needLocationSignIn\":true,\"canSign\":false,\"reason\":\"out_of_window\",\"lat\":31.25,\"lng\":121.5}",null).requireAvailable(); fail(); } catch(RainApi.Failure e) { assertTrue(e.getMessage().contains("out_of_window")); }
+    }
 }

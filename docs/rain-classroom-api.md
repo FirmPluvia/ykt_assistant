@@ -678,13 +678,21 @@ set-auth: <bearerToken>
 
 | 字段 | 类型 | 含义 / 传值规则 |
 | --- | --- | --- |
-| `needLocationSignIn` | boolean | 是否需要位置签到的标志，具体语义待确认 |
-| `signed` | boolean | true 表示已签到 |
-| `mode` | string | 状态模式，已知示例为 signed，其他枚举待确认 |
-| `checkInTime` | number | 签到时间，预期为毫秒时间戳 |
-| `address` | string | 地址信息 |
-| `session.centerLat` / `session.centerLng` | number，若返回 | 中心纬度 / 经度候选字段，结构待确认 |
-| `lat` / `lng` | number，若返回 | 顶层坐标候选字段，结构待确认 |
+| `needLocationSignIn` | boolean | 是否需要位置签到 |
+| `signed` | boolean | `true` 表示已签到 |
+| `canSign` | boolean，若返回 | 当前是否允许提交位置签到，`false` 时配合 `reason` 说明原因 |
+| `reason` | string，若返回 | 状态原因（如 `ok`） |
+| `serverTime` | number，若返回 | 服务端毫秒时间戳 |
+| `wouldBeLate` / `pastOfficialEnd` | boolean，若返回 | 提交是否计为迟到 / 是否超过官方截止时间 |
+| `mode` | string | 状态模式，已知示例为 `signed` |
+| `checkInTime` | number | 签到时间，毫秒时间戳 |
+| `address` | string | 顶层地址信息（无进行中位置签到时可能为空串） |
+| `session.centerLat` / `session.centerLng` | number，若返回 | 老师设定的中心纬度 / 经度 |
+| `session.radiusM` | number，若返回 | 老师设定的允许签到半径（米，如 `50`）；客户端同时兼容 `radius` / `range` / `distance` |
+| `session.locationName` | string，若返回 | 老师设定的签到地点名称，用作提交 `address` 的回退来源 |
+| `session.startMs` / `lateAfterMs` / `endMs` | number，若返回 | 本轮开始、迟到界限与结束毫秒时间戳 |
+| `session.version` / `classroomId` / `timeoutMode` | number，若返回 | 轮次版本、班级 ID 与超时模式；缺少 `session.id` 时可用 `startMs:version` 标识轮次 |
+| `lat` / `lng` | number，若返回 | 顶层坐标候选字段 |
 
 请求不额外传 lessonId。signed 不为 true 不等于已确认允许签到；位置签到需求、会话有效性和请求失败应分别判断。
 
@@ -700,18 +708,18 @@ set-auth: <bearerToken>
 
 | 字段 | 类型 | 含义 / 传值规则 |
 | --- | --- | --- |
-| `lat` | number | 纬度 |
-| `lng` | number | 经度 |
+| `lat` | string | 纬度（字符串形式，如 `"31.2304"`） |
+| `lng` | string | 经度（字符串形式，如 `"121.4737"`） |
 | `lessonId` | string | 本次课堂 ID |
-| `source` | integer | 发送 54，完整来源枚举待确认 |
-| `address` | string | 地址，无地址时为空字符串 |
+| `source` | integer | 发送 `27` |
+| `address` | string | 地点/地址名称，无地址时为空字符串 |
 
 ```json
 {
-  "lat": 31.2304,
-  "lng": 121.4737,
+  "lat": "31.2304",
+  "lng": "121.4737",
   "lessonId": "<本次课堂ID>",
-  "source": 54,
+  "source": 27,
   "address": "<地址>"
 }
 ```
