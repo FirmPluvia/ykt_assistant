@@ -395,6 +395,7 @@ public class DownloadSettingsAndBatchExportTest {
     }
 
     @Test public void batchExportOptionsPureImageAutoSelectsIndividualModeAndUpdatesSubtitles() throws Exception {
+        RuntimeEnvironment.getApplication().getSharedPreferences("native_preferences",0).edit().clear().commit();
         ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
         try {
             MainActivity activity=controller.get();

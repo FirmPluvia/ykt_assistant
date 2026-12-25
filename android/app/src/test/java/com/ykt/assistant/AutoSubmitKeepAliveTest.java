@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -46,7 +47,7 @@ public class AutoSubmitKeepAliveTest {
         @Override public boolean isClassroomConnected() { return false; }
         @Override public boolean isClassroomConnecting() { return false; }
         @Override public void connect(Events e) { connectAttempts++; events=e; }
-        @Override public void submitAnswer(LessonQuiz.Submission submission) { submissions.incrementAndGet(); }
+        @Override public JSONObject submitAnswer(LessonQuiz.Submission submission) { submissions.incrementAndGet(); return new JSONObject(); }
     }
 
     @Test public void serviceStartsInForegroundHoldsAndReleasesWakeLockAndHandlesTimeout() {
@@ -111,7 +112,7 @@ public class AutoSubmitKeepAliveTest {
                 ))
             )));
             LessonQuiz.Question q=quiz.all().get(0);
-            quiz.toggleChoice(q,"A");
+            q.selected.add("A");
 
             // Move Activity to background
             controller.pause().stop();
