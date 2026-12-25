@@ -8,7 +8,7 @@ GET `https://share.note.youdao.com/yws/api/note/ddc0a3355abb04b3213b3bd2409a94da
 
 保留原先的失败策略：无法获取有效更新配置时打开 `https://github.com/FirmPluvia/ykt_assistant` 并退出应用；不使用旧配置绕过失败。打开项目主页使用独立浏览器任务，移除应用任务不会关闭浏览器。单次检测最长约 15 秒，不并发重复请求。
 
-当前配置示例见 `update-manifest.example.json`，笔记用完整文本见 `update-note.example.txt`。示例版本 4.1 / 71，forceUpdate=false，更新 URL 留空；同版本不弹更新。未来发布应提高 versionCode，不能只改 versionName。启用强制更新前请至少配置一个可用链接。
+当前配置示例见 `update-manifest.example.json`，笔记用完整文本见 `update-note.example.txt`。示例版本 4.3 / 73，forceUpdate=false，更新 URL 留空；同版本不弹更新。未来发布应提高 versionCode，不能只改 versionName。启用强制更新前请至少配置一个可用链接。
 
 先确保有道笔记已保存有效的［Base64 JSON］，再安装启用该规则的应用；占位文字“［base64编码内容］”不是有效配置，会按上述规则退出。本次开发不会写入远程笔记。
 

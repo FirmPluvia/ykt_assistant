@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "versionCode": 71,
-  "versionName": "4.1",
+  "versionCode": 73,
+  "versionName": "4.3",
   "forceUpdate": false,
-  "title": "雨课堂助手 4.1",
+  "title": "雨课堂助手 4.3",
   "description": "优化动态中正在上课课堂的「待确认」状态显示，完善定时签到、多账号同步、AI 答题及位置签到体验。",
   "downloadUrl": "",
   "githubUrl": "",
