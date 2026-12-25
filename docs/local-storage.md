@@ -33,7 +33,7 @@ Cookie 与课堂凭证分开保存：Cookie 仍为内部私有目录明文，见
 
 ## AI 配置
 
-独立 `ai_settings` SharedPreferences 保存接口、模型与选项；API Key 由 Android Keystore AES-GCM 加密后保存。配置跨雨课堂账号共用，退出账号不清除，可在 AI 设置中清除。请求和响应不写入日志。
+独立 `ai_settings` SharedPreferences 保存当前配置及命名预设（最多 20 个）的接口、模型与选项；当前配置与各预设的 API Key 均由 Android Keystore AES-GCM 加密后保存。配置跨雨课堂账号共用，退出账号不清除，可在 AI 设置中清除。请求和响应不写入日志。
 
 ## 同步偏好
 

@@ -4,16 +4,22 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.security.KeyStore;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /** Only the API Key is encrypted. No key is ever prefilled into a UI or exported. */
 final class AiSettings {
+    static final int MAX_PRESETS=20;
     interface SecretCodec {String encrypt(String plain)throws Exception;String decrypt(String encrypted)throws Exception;}
     static final class CipherCodec implements SecretCodec {
         interface KeySource {SecretKey key(boolean create)throws Exception;}
@@ -28,6 +34,13 @@ final class AiSettings {
         boolean configured(){return !endpoint.isEmpty()&&!model.isEmpty();}
         String summary(){if(!configured())return "未配置接口与模型";try{return model+" · "+new AiConfig(endpoint,model,"",jsonMode,includeImage,autoFill,httpApproval).origin();}catch(IllegalArgumentException e){return "配置无效，请重新设置";}}
     }
+    static final class Preset {
+        final String id,name,endpoint,model,httpApproval;final boolean hasKey,includeImage,autoFill;
+        Preset(String id,String name,String endpoint,String model,String httpApproval,boolean hasKey,boolean includeImage,boolean autoFill){
+            this.id=id;this.name=name;this.endpoint=endpoint;this.model=model;this.httpApproval=httpApproval;this.hasKey=hasKey;this.includeImage=includeImage;this.autoFill=autoFill;
+        }
+        String summary(){try{return model+" · "+new AiConfig(endpoint,model,"",true,includeImage,autoFill,httpApproval).origin();}catch(IllegalArgumentException e){return model;}}
+    }
     private static final Object LOCK=new Object();
     private static final String ALIAS="rain.assistant.ai.key.v1";
     private final SharedPreferences prefs;private final SecretCodec secrets;
@@ -35,7 +48,8 @@ final class AiSettings {
     AiSettings(Context context,SecretCodec secrets){prefs=context.getSharedPreferences("ai_settings",Context.MODE_PRIVATE);this.secrets=secrets;}
     Preview preview(){synchronized(LOCK){return new Preview(prefs);}}
     long revision(){return preview().revision;}
-    AiConfig read()throws Exception{synchronized(LOCK){Preview p=new Preview(prefs);String key="",encrypted=prefs.getString("encrypted_key","");try{if(!encrypted.isEmpty())key=secrets.decrypt(encrypted);}catch(Exception e){throw new Exception("本机 AI Key 无法读取，请在 AI 设置中输入新 Key 或清除已保存的 Key");}return new AiConfig(p.endpoint,p.model,key,p.jsonMode,p.includeImage,p.autoFill,p.httpApproval);}}
+    String readKey()throws Exception{synchronized(LOCK){String encrypted=prefs.getString("encrypted_key","");if(encrypted.isEmpty())return "";try{return secrets.decrypt(encrypted);}catch(Exception e){throw new Exception("本机 AI Key 无法读取，请在 AI 设置中输入新 Key 或清除已保存的 Key");}}}
+    AiConfig read()throws Exception{synchronized(LOCK){Preview p=new Preview(prefs);String key=readKey();return new AiConfig(p.endpoint,p.model,key,p.jsonMode,p.includeImage,p.autoFill,p.httpApproval);}}
     void save(String endpoint,String model,String newKey,boolean clearKey,boolean jsonMode,boolean includeImage,boolean autoFill,BooleanSupplier cancelled)throws Exception{
         save(endpoint,model,newKey,clearKey,jsonMode,includeImage,autoFill,"",cancelled);
     }
@@ -49,6 +63,65 @@ final class AiSettings {
             if(!prefs.edit().putString("endpoint",checked.endpoint.toString()).putString("model",checked.model).putString("http_origin",checked.endpoint.isHttps()?"":httpApproval).putString("encrypted_key",encrypted).putBoolean("json_mode",true).putBoolean("include_image",includeImage).putBoolean("auto_fill",autoFill).putLong("revision",prefs.getLong("revision",0)+1).commit())throw new Exception("无法保存 AI 配置，请重试");
         }
     }
+    List<Preset> presets(){
+        synchronized(LOCK){
+            List<Preset> list=new ArrayList<>();JSONArray array=rawPresets();
+            for(int i=0;i<array.length();i++){
+                JSONObject o=array.optJSONObject(i);if(o==null)continue;
+                String id=o.optString("id",""),name=o.optString("name",""),ep=o.optString("endpoint",""),m=o.optString("model","");
+                if(id.isEmpty()||name.isEmpty()||ep.isEmpty()||m.isEmpty())continue;
+                list.add(new Preset(id,name,ep,m,o.optString("http_origin",""),!o.optString("encrypted_key","").isEmpty(),o.optBoolean("include_image",false),o.optBoolean("auto_fill",false)));
+            }
+            return list;
+        }
+    }
+    Preset savePreset(String name,String endpoint,String model,String newKey,boolean includeImage,boolean autoFill,String httpApproval,BooleanSupplier cancelled)throws Exception{
+        synchronized(LOCK){
+            if(cancelled.getAsBoolean())return null;
+            String cleanName=name==null?"":name.trim();
+            if(cleanName.isEmpty()||cleanName.length()>64||cleanName.chars().anyMatch(c->c<32||c==127))throw new IllegalArgumentException("请输入有效的预设名称，最多 64 个字符");
+            AiConfig checked=new AiConfig(endpoint,model,newKey,true,includeImage,autoFill,httpApproval);
+            JSONArray array=rawPresets();int existing=-1;
+            for(int i=0;i<array.length();i++){JSONObject o=array.optJSONObject(i);if(o!=null&&cleanName.equals(o.optString("name",""))){existing=i;break;}}
+            if(existing<0&&array.length()>=MAX_PRESETS)throw new IllegalArgumentException("最多保存 "+MAX_PRESETS+" 个预设，请先删除不需要的预设");
+            String encrypted="";
+            try{
+                if(!checked.key.isEmpty())encrypted=secrets.encrypt(checked.key);
+                else if(existing>=0&&!array.getJSONObject(existing).optString("encrypted_key","").isEmpty()){encrypted=array.getJSONObject(existing).optString("encrypted_key","");secrets.decrypt(encrypted);}
+                else if(!prefs.getString("encrypted_key","").isEmpty()){encrypted=prefs.getString("encrypted_key","");secrets.decrypt(encrypted);}
+            }catch(Exception e){throw new Exception("AI Key 加密保存或读取失败，请重新输入 Key 后重试");}
+            if(cancelled.getAsBoolean())return null;
+            String id=existing>=0?array.getJSONObject(existing).optString("id",UUID.randomUUID().toString()):UUID.randomUUID().toString();
+            JSONObject entry=new JSONObject().put("id",id).put("name",cleanName).put("endpoint",checked.endpoint.toString()).put("model",checked.model).put("http_origin",checked.endpoint.isHttps()?"":httpApproval).put("encrypted_key",encrypted).put("include_image",includeImage).put("auto_fill",autoFill);
+            if(existing>=0)array.put(existing,entry);else array.put(entry);
+            if(!prefs.edit().putString("presets",array.toString()).commit())throw new Exception("无法保存预设，请重试");
+            return new Preset(id,cleanName,checked.endpoint.toString(),checked.model,checked.endpoint.isHttps()?"":httpApproval,!encrypted.isEmpty(),includeImage,autoFill);
+        }
+    }
+    Preset applyPreset(String id,BooleanSupplier cancelled)throws Exception{
+        synchronized(LOCK){
+            if(cancelled.getAsBoolean())return null;
+            JSONArray array=rawPresets();JSONObject target=null;
+            for(int i=0;i<array.length();i++){JSONObject o=array.optJSONObject(i);if(o!=null&&o.optString("id","").equals(id)){target=o;break;}}
+            if(target==null)throw new IllegalArgumentException("预设不存在或已删除");
+            String ep=target.optString("endpoint",""),m=target.optString("model",""),httpOrigin=target.optString("http_origin",""),encrypted=target.optString("encrypted_key","");
+            boolean inc=target.optBoolean("include_image",false),fill=target.optBoolean("auto_fill",false);
+            String plainKey="";
+            try{if(!encrypted.isEmpty())plainKey=secrets.decrypt(encrypted);}catch(Exception e){throw new Exception("该预设保存的 AI Key 无法读取，请重新输入并保存预设");}
+            AiConfig checked=new AiConfig(ep,m,plainKey,true,inc,fill,httpOrigin);
+            if(cancelled.getAsBoolean())return null;
+            if(!prefs.edit().putString("endpoint",checked.endpoint.toString()).putString("model",checked.model).putString("http_origin",checked.endpoint.isHttps()?"":httpOrigin).putString("encrypted_key",encrypted).putBoolean("json_mode",true).putBoolean("include_image",inc).putBoolean("auto_fill",fill).putLong("revision",prefs.getLong("revision",0)+1).commit())throw new Exception("无法应用预设，请重试");
+            return new Preset(id,target.optString("name",""),checked.endpoint.toString(),checked.model,checked.endpoint.isHttps()?"":httpOrigin,!encrypted.isEmpty(),inc,fill);
+        }
+    }
+    void deletePreset(String id)throws Exception{
+        synchronized(LOCK){
+            JSONArray array=rawPresets(),next=new JSONArray();
+            for(int i=0;i<array.length();i++){JSONObject o=array.optJSONObject(i);if(o!=null&&!o.optString("id","").equals(id))next.put(o);}
+            if(!prefs.edit().putString("presets",next.toString()).commit())throw new Exception("无法删除预设，请重试");
+        }
+    }
+    private JSONArray rawPresets(){try{return new JSONArray(prefs.getString("presets","[]"));}catch(Exception e){return new JSONArray();}}
     void revokeHttp(){synchronized(LOCK){prefs.edit().remove("http_origin").putLong("revision",prefs.getLong("revision",0)+1).apply();}}
     void clear()throws Exception{synchronized(LOCK){long revision=prefs.getLong("revision",0)+1;if(!prefs.edit().clear().putLong("revision",revision).commit())throw new Exception("无法清除 AI 配置，请重试");}}
 }

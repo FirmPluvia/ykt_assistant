@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import okhttp3.Call;
 import okhttp3.CookieJar;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -12,14 +13,21 @@ import okhttp3.Response;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /** Independent client: no Rain CookieJar, user id, lesson token or interceptors. */
 class AiClient implements AutoCloseable {
     interface Factory {AiClient open(AiConfig config,String userAgent);}
+    interface ModelClientFactory {AiClient open(String userAgent);}
     private final AiConfig config;private final String userAgent;private final OkHttpClient http;
     private volatile Call pending;private volatile boolean cancelled;
+    AiClient(String userAgent){this(null,userAgent,new OkHttpClient.Builder());}
+    AiClient(String userAgent,OkHttpClient.Builder transport){this(null,userAgent,transport);}
     AiClient(AiConfig config,String userAgent){this(config,userAgent,new OkHttpClient.Builder());}
     AiClient(AiConfig config,String userAgent,OkHttpClient.Builder transport){this.config=config;this.userAgent=UserAgent.validate(userAgent);http=transport.cookieJar(CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(20,TimeUnit.SECONDS).readTimeout(100,TimeUnit.SECONDS).callTimeout(120,TimeUnit.SECONDS).build();}
     AiQuestion.Result analyze(AiQuestion question,byte[] jpeg)throws Exception{
@@ -51,6 +59,49 @@ class AiClient implements AutoCloseable {
             if(cancelled)throw new Exception("AI 分析已取消");
             return question.parse(text);
         }catch(IOException e){throw new Exception(cancelled?"AI 分析已取消":"AI 连接失败或超时，请检查接口与网络");}finally{pending=null;}
+    }
+    List<String> listModels(HttpUrl modelsUrl,String key)throws Exception{
+        if(cancelled)throw new Exception("已取消拉取模型");
+        String cleanKey=AiConfig.validateKey(key);
+        Request.Builder request=new Request.Builder().url(modelsUrl).header("User-Agent",userAgent).header("Accept","application/json").get();
+        if(!cleanKey.isEmpty())request.header("Authorization","Bearer "+cleanKey);
+        Call call=http.newCall(request.build());pending=call;if(cancelled){call.cancel();throw new Exception("已取消拉取模型");}
+        try(Response response=call.execute()){
+            int code=response.code();
+            if(code==401||code==403)throw new Exception("AI 鉴权失败，请检查 API Key 和接口权限");
+            if(code==404)throw new Exception("该接口不支持拉取模型列表，请手动输入模型名称");
+            if(code==429)throw new Exception("AI 请求受限或额度不足，请稍后重试");
+            if(code>=300&&code<400)throw new Exception("AI 接口要求重定向，请填写最终 HTTPS 接口地址");
+            if(!response.isSuccessful())throw new Exception("AI 服务返回 HTTP "+code+"，请稍后重试");
+            if(response.body()==null)throw new Exception("AI 服务返回空内容");
+            String raw=new String(readLimited(response.body().byteStream(),2*1024*1024),java.nio.charset.StandardCharsets.UTF_8).trim();
+            JSONArray array=null;
+            try{
+                if(raw.startsWith("["))array=new JSONArray(raw);
+                else{
+                    JSONObject obj=new JSONObject(raw);
+                    array=obj.optJSONArray("data");
+                    if(array==null)array=obj.optJSONArray("models");
+                }
+            }catch(Exception e){throw new Exception("AI 接口响应不是有效 JSON");}
+            if(array==null)throw new Exception("接口未返回可用模型列表，请手动输入模型名称");
+            Set<String> found=new LinkedHashSet<>();
+            for(int i=0;i<array.length()&&found.size()<500;i++){
+                Object item=array.opt(i);String id="";
+                if(item instanceof String)id=((String)item).trim();
+                else if(item instanceof JSONObject){
+                    JSONObject entry=(JSONObject)item;
+                    id=entry.optString("id","").trim();
+                    if(id.isEmpty())id=entry.optString("name","").trim();
+                }
+                if(!id.isEmpty()&&id.length()<=256&&id.chars().noneMatch(c->c<32||c==127))found.add(id);
+            }
+            if(cancelled)throw new Exception("已取消拉取模型");
+            if(found.isEmpty())throw new Exception("接口未返回可用模型列表，请手动输入模型名称");
+            List<String> sorted=new ArrayList<>(found);
+            sorted.sort(String.CASE_INSENSITIVE_ORDER);
+            return sorted;
+        }catch(IOException e){throw new Exception(cancelled?"已取消拉取模型":"AI 连接失败或超时，请检查接口与网络");}finally{pending=null;}
     }
     private static byte[] readLimited(InputStream stream,int maximum)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];for(int n;(n=stream.read(buffer))!=-1;){if(out.size()+n>maximum)throw new IOException("response too large");out.write(buffer,0,n);}return out.toByteArray();}
     static byte[] prepareImage(byte[] raw)throws Exception{

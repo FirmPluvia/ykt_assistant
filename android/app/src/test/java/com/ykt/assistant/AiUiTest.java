@@ -85,4 +85,35 @@ public class AiUiTest {
     @Test public void newSettingsUseExampleHintAndHideRemovedOptions()throws Exception {
         settingsDialog=new AiSettingsDialog(activity,new AiSettings(activity),worker,()->{});settingsDialog.show();EditText endpoint=root().findViewWithTag("ai-endpoint");assertEquals("",endpoint.getText().toString());assertTrue(endpoint.getHint().toString().contains("https://"));assertNull(find("清除已保存的 Key"));assertNull(find("启用 JSON 模式参数（接口需支持）"));assertNull(find("查看 JSON 输出约定"));assertNotNull(root().findViewWithTag("card-rounded-viewport"));
     }
+    @Test public void fetchModelsPopulatesModelFieldOnSelection()throws Exception {
+        settingsDialog=new AiSettingsDialog(activity,new AiSettings(activity),worker,()->{});
+        settingsDialog.setModelClientFactory(ua->new AiClient(ua,new OkHttpClient.Builder().addInterceptor(chain->new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(ResponseBody.create("{\"data\":[{\"id\":\"gpt-4o-mini\"},{\"id\":\"deepseek-chat\"}]}",MediaType.get("application/json"))).build())));
+        settingsDialog.show();
+        ((EditText)root().findViewWithTag("ai-endpoint")).setText("https://ai.example/v1");
+        click("拉取模型");
+        waitFor(()->find("deepseek-chat")!=null);
+        click("deepseek-chat");
+        assertEquals("deepseek-chat",((EditText)root().findViewWithTag("ai-model")).getText().toString());
+    }
+    @Test public void saveApplyAndDeletePresetInSettingsDialog()throws Exception {
+        javax.crypto.KeyGenerator g=javax.crypto.KeyGenerator.getInstance("AES");g.init(128);javax.crypto.SecretKey secret=g.generateKey();
+        AiSettings settings=new AiSettings(activity,new AiSettings.CipherCodec(create->secret));
+        AtomicBoolean savedFlag=new AtomicBoolean();
+        settingsDialog=new AiSettingsDialog(activity,settings,worker,()->savedFlag.set(true));
+        settingsDialog.show();
+        ((EditText)root().findViewWithTag("ai-endpoint")).setText("https://api.deepseek.com/v1");
+        ((EditText)root().findViewWithTag("ai-model")).setText("deepseek-chat");
+        ((EditText)root().findViewWithTag("ai-key")).setText("preset-secret");
+        click("保存为预设");
+        click("确认保存预设");
+        waitFor(()->settings.presets().size()==1);
+        ((EditText)root().findViewWithTag("ai-model")).setText("other-model");
+        click("预设管理（1）");
+        View apply=root().findViewWithTag("ai-preset-apply:deepseek-chat");assertNotNull(apply);apply.performClick();ShadowLooper.idleMainLooper();
+        waitFor(()->savedFlag.get()&&"deepseek-chat".equals(settings.preview().model));
+        assertEquals("preset-secret",settings.read().key);
+        click("预设管理（1）");
+        View del=root().findViewWithTag("ai-preset-delete:deepseek-chat");assertNotNull(del);del.performClick();ShadowLooper.idleMainLooper();
+        assertTrue(settings.presets().isEmpty());
+    }
 }

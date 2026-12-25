@@ -16,4 +16,16 @@ public class AiSettingsTest {
     @Test public void explicitKeyClearAndConfigurationClearHaveSeparateEffects()throws Exception{save("private-key",false);save("",true);assertEquals("",settings.read().key);assertTrue(settings.preview().configured());long revision=settings.revision();settings.clear();assertFalse(settings.preview().configured());assertFalse(settings.preview().hasKey);assertTrue(settings.revision()>revision);}
     @Test public void tamperedCipherDoesNotBecomePlaintextOrSilentlyAnonymous()throws Exception{save("private-key",false);context.getSharedPreferences("ai_settings",0).edit().putString("encrypted_key","broken").commit();try{settings.read();fail();}catch(Exception e){assertTrue(e.getMessage().contains("Key"));assertFalse(e.getMessage().contains("private-key"));}save("",true);assertEquals("",settings.read().key);}
     @Test public void cancellationAndInvalidConfigurationDoNotOverwriteAcceptedSettings()throws Exception{save("private-key",false);long revision=settings.revision();settings.save("https://other.example","new","other-key",false,false,true,true,()->true);assertEquals(revision,settings.revision());assertEquals("private-key",settings.read().key);try{settings.save("http://other.example","new","x",false,false,false,false,()->false);fail();}catch(IllegalArgumentException expected){}assertEquals(revision,settings.revision());}
+    @Test public void presetsEncryptKeysUpdateByNameApplyAndDelete()throws Exception{
+        AiSettings.Preset ds=settings.savePreset("DeepSeek","https://api.deepseek.com/v1","deepseek-chat","ds-secret",false,true,"",()->false);
+        String disk=context.getSharedPreferences("ai_settings",0).getAll().toString();assertFalse(disk.contains("ds-secret"));assertEquals(1,settings.presets().size());assertTrue(ds.hasKey);
+        AiSettings.Preset gpt=settings.savePreset("GPT","https://api.openai.com/v1","gpt-4o","oa-secret",true,false,"",()->false);
+        assertEquals(2,settings.presets().size());
+        long rev=settings.revision();settings.applyPreset(ds.id,()->false);assertTrue(settings.revision()>rev);assertEquals("deepseek-chat",settings.read().model);assertEquals("ds-secret",settings.read().key);assertTrue(settings.read().autoFill);
+        AiSettings.Preset updated=settings.savePreset("DeepSeek","https://api.deepseek.com/v1","deepseek-reasoner","",true,false,"",()->false);
+        assertEquals(2,settings.presets().size());assertEquals(ds.id,updated.id);
+        settings.applyPreset(updated.id,()->false);assertEquals("deepseek-reasoner",settings.read().model);assertEquals("ds-secret",settings.read().key);assertTrue(settings.read().includeImage);
+        settings.deletePreset(gpt.id);assertEquals(1,settings.presets().size());
+        settings.clear();assertTrue(settings.presets().isEmpty());
+    }
 }
