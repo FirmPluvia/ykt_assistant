@@ -111,7 +111,7 @@ final class ClassroomQuizDialog {
                     if(ticket!=viewEpoch) return;
                     if(checked) { if(q.maximum()==1) { q.selected.clear(); for(CheckBox other:checks) if(other!=check) other.setChecked(false); } else if(q.selected.size()>=q.maximum()) { check.setChecked(false); error.setText("最多选择 "+q.maximum()+" 项"); return; } q.selected.add(key); }
                     else q.selected.remove(key);
-                    for(CheckBox other:checks) other.setBackground(background(other.isChecked()?PALE:0xffffffff,12));
+                    for(CheckBox other:checks) other.setBackground(background(other.isChecked()?PALE:0xffffffff,12)); scheduleAutoSubmitIfReady(q); updateAutoSubmitBanner(q);
                 });
             }
             if(q.type()==3) { body.addView(text("最多选择 "+q.maximum()+" 项",11,MUTED)); gap(body,8); }
@@ -129,7 +129,7 @@ final class ClassroomQuizDialog {
     }
     private EditText input(String value,String hint,boolean multiline,java.util.function.Consumer<String> changed) {
         EditText v=new EditText(activity); v.setTextSize(14); v.setTextColor(INK); v.setHintTextColor(MUTED); v.setHint(hint); v.setText(value); v.setSaveEnabled(false); v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS); v.setBackground(background(0xffffffff,12)); v.setPadding(dp(14),dp(12),dp(14),dp(12)); v.setFilters(new InputFilter[]{new InputFilter.LengthFilter(10000)}); v.setMinLines(multiline?4:1); v.setMaxLines(multiline?12:4); v.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE); inputs.add(v);
-        int ticket=viewEpoch; v.addTextChangedListener(new TextWatcher() { public void beforeTextChanged(CharSequence s,int start,int count,int after) {} public void onTextChanged(CharSequence s,int start,int before,int count) { if(ticket==viewEpoch) changed.accept(s.toString()); } public void afterTextChanged(Editable e) {} }); return v;
+        int ticket=viewEpoch; v.addTextChangedListener(new TextWatcher() { public void beforeTextChanged(CharSequence s,int start,int count,int after) {} public void onTextChanged(CharSequence s,int start,int before,int count) { if(ticket==viewEpoch){ changed.accept(s.toString()); if(selected!=null){ scheduleAutoSubmitIfReady(selected); updateAutoSubmitBanner(selected); } } } public void afterTextChanged(Editable e) {} }); return v;
     }
     private void updateState() {
         if(aiDialog!=null&&!aiDialog.valid()) aiDialog.close();if(otherDialog!=null&&!otherDialog.valid())otherDialog.close();

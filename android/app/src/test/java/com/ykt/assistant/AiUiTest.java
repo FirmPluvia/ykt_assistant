@@ -106,11 +106,11 @@ public class AiUiTest {
         ((EditText)root().findViewWithTag("ai-key")).setText("preset-secret");
         click("保存为预设");
         click("确认保存预设");
-        waitFor(()->settings.presets().size()==1);
+        waitFor(()->settings.presets().size()==1&&find("预设管理（1）")!=null);
         ((EditText)root().findViewWithTag("ai-model")).setText("other-model");
         click("预设管理（1）");
         View apply=root().findViewWithTag("ai-preset-apply:deepseek-chat");assertNotNull(apply);apply.performClick();ShadowLooper.idleMainLooper();
-        waitFor(()->savedFlag.get()&&"deepseek-chat".equals(settings.preview().model));
+        waitFor(()->savedFlag.get()&&"deepseek-chat".equals(settings.preview().model)&&find("预设管理（1）")!=null);
         assertEquals("preset-secret",settings.read().key);
         click("预设管理（1）");
         View del=root().findViewWithTag("ai-preset-delete:deepseek-chat");assertNotNull(del);del.performClick();ShadowLooper.idleMainLooper();
