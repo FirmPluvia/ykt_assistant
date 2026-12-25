@@ -135,6 +135,13 @@ final class UiKit {
         return view;
     }
 
+    static LinearLayout card(Context c) {
+        LinearLayout card=column(c);
+        card.setPadding(dp(c,18),dp(c,18),dp(c,18),dp(c,18));
+        card.setBackground(bg(c,WHITE,20,LINE));
+        return card;
+    }
+
     static LinearLayout compactCard(Context c) {
         LinearLayout card=column(c);
         card.setPadding(dp(c,16),dp(c,12),dp(c,16),dp(c,12));

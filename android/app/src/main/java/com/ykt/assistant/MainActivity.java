@@ -370,7 +370,7 @@ public class MainActivity extends Activity {
     }
     private TextView pill(String value,int color,int background) { return UiKit.pill(this,value,color,background); }
     private LinearLayout compactCard() { return UiKit.compactCard(this); }
-    private LinearLayout card() { LinearLayout c=column(); c.setPadding(dp(18),dp(18),dp(18),dp(18)); c.setBackground(bg(WHITE,20,LINE)); return c; }
+    private LinearLayout card() { return UiKit.card(this); }
     private void addCard(LinearLayout c) { body.addView(c,lp(-1,-2)); gap(body,12); }
     private TextView lineLabel(String value) { TextView t=text(value,11,MUTED,true); t.setLetterSpacing(.12f); return t; }
     private void backLink(String label,Runnable action) {
