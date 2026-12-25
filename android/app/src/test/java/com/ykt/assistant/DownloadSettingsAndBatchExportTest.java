@@ -49,7 +49,12 @@ public class DownloadSettingsAndBatchExportTest {
 
         assertEquals("雨课堂课件",DownloadSettings.subDir(prefs));
         assertEquals("Download/雨课堂课件",DownloadSettings.displayPath(prefs));
-        assertEquals("Download/雨课堂课件",DownloadSettings.summary(prefs));
+        assertTrue(DownloadSettings.summary(prefs).startsWith("Download/雨课堂课件"));
+        assertTrue(DownloadSettings.askSingleSettings(prefs));
+        assertTrue(DownloadSettings.askBatchSettings(prefs));
+        assertEquals("pptx",DownloadSettings.singleFormat(prefs));
+        assertEquals("pptx",DownloadSettings.batchFormat(prefs));
+        assertTrue(DownloadSettings.batchMerge(prefs));
         assertFalse(DownloadSettings.askEveryTime(prefs));
 
         assertEquals("高数课件",DownloadSettings.normalizeSubDir("Download/高数课件"));
@@ -67,7 +72,17 @@ public class DownloadSettingsAndBatchExportTest {
 
         DownloadSettings.setAskEveryTime(prefs,true);
         assertTrue(DownloadSettings.askEveryTime(prefs));
-        assertEquals("每次询问保存位置 · 默认 Documents/MySlides",DownloadSettings.summary(prefs));
+        assertTrue(DownloadSettings.summary(prefs).startsWith("Documents/MySlides"));
+        DownloadSettings.rememberFirstSingleFormat(prefs,"zip");
+        assertEquals("zip",DownloadSettings.singleFormat(prefs));
+        DownloadSettings.rememberFirstSingleFormat(prefs,"pptx");
+        assertEquals("zip",DownloadSettings.singleFormat(prefs));
+        DownloadSettings.rememberFirstBatchMode(prefs,"zip",false);
+        assertEquals("zip",DownloadSettings.batchFormat(prefs));
+        assertFalse(DownloadSettings.batchMerge(prefs));
+        DownloadSettings.rememberFirstBatchMode(prefs,"pptx",true);
+        assertEquals("zip",DownloadSettings.batchFormat(prefs));
+        assertFalse(DownloadSettings.batchMerge(prefs));
 
         DownloadSettings.reset(prefs);
         assertEquals("Download/雨课堂课件",DownloadSettings.displayPath(prefs));
@@ -196,22 +211,37 @@ public class DownloadSettingsAndBatchExportTest {
             set(activity,"tab",2);
             call(activity,"render");
             View root=activity.getWindow().getDecorView();
-            assertNotNull(find(root,"下载路径"));
-            assertNotNull(find(root,"Download/雨课堂课件"));
-            click(root,"路径设置");
+            assertNotNull(find(root,"保存设置"));
+            click(root,"设置保存");
 
             Dialog sheet=ShadowDialog.getLatestDialog();
             assertNotNull(sheet);
             View panel=sheet.getWindow().getDecorView();
+            assertNotNull(panel.findViewWithTag("download-ask-single-settings"));
+            assertNotNull(panel.findViewWithTag("download-ask-batch-settings"));
+            assertNotNull(panel.findViewWithTag("save-single-zip"));
+            assertNotNull(panel.findViewWithTag("save-single-images"));
+            assertNotNull(panel.findViewWithTag("save-batch-images"));
+            assertNotNull(panel.findViewWithTag("save-batch-indiv"));
+            panel.findViewWithTag("save-single-zip").performClick();
+            panel.findViewWithTag("save-batch-zip").performClick();
+            panel.findViewWithTag("save-batch-indiv").performClick();
+            SharedPreferences appPrefs=activity.getSharedPreferences("native_preferences",0);
+            assertEquals("zip",DownloadSettings.singleFormat(appPrefs));
+            assertEquals("zip",DownloadSettings.batchFormat(appPrefs));
+            assertFalse(DownloadSettings.batchMerge(appPrefs));
+
             EditText input=(EditText)panel.findViewWithTag("download-subdir-input");
             assertNotNull(input);
             assertEquals("雨课堂课件",input.getText().toString());
             input.setText("雨课堂课件/高数");
             click(panel,"保存默认子目录");
-            assertEquals("Download/雨课堂课件/高数",DownloadSettings.displayPath(activity.getSharedPreferences("native_preferences",0)));
+            assertEquals("Download/雨课堂课件/高数",DownloadSettings.displayPath(appPrefs));
 
-            click(panel,"恢复默认路径");
-            assertEquals("Download/雨课堂课件",DownloadSettings.displayPath(activity.getSharedPreferences("native_preferences",0)));
+            click(panel,"恢复默认设置");
+            assertEquals("Download/雨课堂课件",DownloadSettings.displayPath(appPrefs));
+            assertEquals("pptx",DownloadSettings.singleFormat(appPrefs));
+            assertTrue(DownloadSettings.batchMerge(appPrefs));
             sheet.dismiss();
 
             // 2. Dynamic feed -> 批量导出 multi-select -> open batch export options
@@ -227,6 +257,12 @@ public class DownloadSettingsAndBatchExportTest {
             click(root,"批量导出");
             assertNotNull(find(root,"退出多选"));
             assertNotNull(find(root,"已选 0 节课堂"));
+            View moreBtn=root.findViewWithTag("feed-batch-more");
+            View allBtn=root.findViewWithTag("feed-batch-all");
+            assertNotNull(moreBtn);
+            assertNotNull(allBtn);
+            ViewGroup batchRow=(ViewGroup)allBtn.getParent();
+            assertTrue(batchRow.indexOfChild(moreBtn)<batchRow.indexOfChild(allBtn));
             click(root,"全选本页");
             assertNotNull(find(root,"已选 1 节课堂"));
             click(root,"开始批量导出");
@@ -236,12 +272,126 @@ public class DownloadSettingsAndBatchExportTest {
             View batchPanel=batchSheet.getWindow().getDecorView();
             assertNotNull(find(batchPanel,"PPTX 演示文稿"));
             assertNotNull(find(batchPanel,"ZIP 页面图片"));
+            assertNotNull(find(batchPanel,"纯图片保存"));
             assertNotNull(find(batchPanel,"合并为一个 ZIP"));
             assertNotNull(find(batchPanel,"逐个保存到目录"));
             assertNotNull(find(batchPanel,"默认保存路径：Download/雨课堂课件"));
             batchSheet.dismiss();
         } finally {
             activity.finish();
+        }
+    }
+
+
+    @Test public void pureImagesDisplaySubDirPathAndSingleDirectoryExport() throws Exception {
+        Context context=RuntimeEnvironment.getApplication();
+        SharedPreferences prefs=context.getSharedPreferences("download_settings_images_test",Context.MODE_PRIVATE);
+        prefs.edit().clear().apply();
+
+        assertEquals("images",DownloadSettings.normalizeFormat("IMAGES"));
+        assertEquals("纯图片",DownloadSettings.formatLabel(DownloadSettings.FORMAT_IMAGES));
+        assertEquals("Download/雨课堂课件/高等数学",DownloadSettings.displaySubDirPath(prefs,null,"高等数学"));
+
+        DownloadSettings.saveSubDir(prefs,"我的课件");
+        assertEquals("Download/我的课件/高等数学",DownloadSettings.displaySubDirPath(prefs,null,"高等数学"));
+
+        Uri tree=Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FMySlides");
+        assertEquals("Documents/MySlides/高等数学",DownloadSettings.displaySubDirPath(prefs,tree,"高等数学"));
+        DownloadSettings.saveTreeUri(context,prefs,tree,0);
+        assertEquals("Documents/MySlides/高等数学",DownloadSettings.displaySubDirPath(prefs,null,"高等数学"));
+
+        DownloadSettings.saveSingleFormat(prefs,DownloadSettings.FORMAT_IMAGES);
+        assertEquals("images",DownloadSettings.singleFormat(prefs));
+        assertTrue(DownloadSettings.summary(prefs).contains("单份 纯图片"));
+
+        File outDir=new File(context.getCacheDir(),"single-images-test-"+System.nanoTime());
+        assertTrue(outDir.mkdirs());
+        List<File> saved=new ArrayList<>();
+        try {
+            JSONObject deck=RainApi.object("title","第一章","slides",new JSONArray()
+                .put(RainApi.object("id","s1"))
+                .put(RainApi.object("id","s2")));
+            int pages=SlideExporter.saveImagesToDirectory(
+                context,
+                slide -> PNG_1X1,
+                deck,
+                (fileName,mime) -> {
+                    File f=new File(outDir,fileName);
+                    saved.add(f);
+                    return new DownloadSettings.Target(context,Uri.fromFile(f),f,"Download/雨课堂课件/高等数学/"+fileName,false);
+                },
+                null,
+                () -> false
+            );
+            assertEquals(2,pages);
+            assertEquals(2,saved.size());
+            assertEquals("001.png",saved.get(0).getName());
+            assertEquals("002.png",saved.get(1).getName());
+            assertTrue(saved.get(0).length()>0);
+            assertTrue(saved.get(1).length()>0);
+        } finally {
+            SlideExporter.cleanup(outDir);
+        }
+    }
+
+    @Test public void batchExporterSupportsPureImagesPerSubDirAndMergedZip() throws Exception {
+        Context context=RuntimeEnvironment.getApplication();
+        File outDir=new File(context.getCacheDir(),"batch-images-test-"+System.nanoTime());
+        assertTrue(outDir.mkdirs());
+        List<String> createdRelPaths=new ArrayList<>();
+        try {
+            List<BatchSlideExporter.LessonItem> lessons=Arrays.asList(
+                new BatchSlideExporter.LessonItem("L1","高等数学","第一讲",1000L)
+            );
+            BatchSlideExporter.LessonSource source=new BatchSlideExporter.LessonSource() {
+                @Override public LessonReport report(String lessonId) throws Exception {
+                    JSONArray decks=new JSONArray().put(RainApi.object("presentationId","P1","title","极限","totalCount",2));
+                    return new LessonReport(lessonId,null,RainApi.object("presentation",decks),null,null);
+                }
+                @Override public JSONObject presentation(String lessonId,String presentationId) throws Exception {
+                    return RainApi.object("title","极限","slides",new JSONArray()
+                        .put(RainApi.object("id","s1"))
+                        .put(RainApi.object("id","s2")));
+                }
+                @Override public byte[] slideImage(JSONObject slide) { return PNG_1X1; }
+            };
+            BatchSlideExporter.TargetOpener opener=new BatchSlideExporter.TargetOpener() {
+                @Override public DownloadSettings.Target open(String fileName,String mime) {
+                    File f=new File(outDir,fileName);
+                    createdRelPaths.add(fileName);
+                    return new DownloadSettings.Target(context,Uri.fromFile(f),f,"Download/雨课堂课件/"+fileName,false);
+                }
+                @Override public DownloadSettings.Target openInSubDir(String subDir,String fileName,String mime) {
+                    File dir=new File(outDir,subDir);
+                    dir.mkdirs();
+                    File f=new File(dir,fileName);
+                    createdRelPaths.add(subDir+"/"+fileName);
+                    return new DownloadSettings.Target(context,Uri.fromFile(f),f,"Download/雨课堂课件/"+subDir+"/"+fileName,false);
+                }
+            };
+
+            // 1. Individual subdirectories mode
+            BatchSlideExporter.Result indiv=BatchSlideExporter.export(context,lessons,DownloadSettings.FORMAT_IMAGES,false,source,opener,null,() -> false);
+            assertEquals(1,indiv.exportedDecks);
+            assertFalse(indiv.merged);
+            assertEquals(Arrays.asList("高等数学-极限/001.png","高等数学-极限/002.png"),createdRelPaths);
+
+            // 2. Merged ZIP mode
+            createdRelPaths.clear();
+            BatchSlideExporter.Result merged=BatchSlideExporter.export(context,lessons,DownloadSettings.FORMAT_IMAGES,true,source,opener,null,() -> false);
+            assertEquals(1,merged.exportedDecks);
+            assertTrue(merged.merged);
+            assertEquals(1,createdRelPaths.size());
+            File zipFile=new File(outDir,createdRelPaths.get(0));
+            assertTrue(zipFile.exists());
+            List<String> entries=new ArrayList<>();
+            try(ZipFile zf=new ZipFile(zipFile)) {
+                Enumeration<? extends ZipEntry> e=zf.entries();
+                while(e.hasMoreElements()) entries.add(e.nextElement().getName());
+            }
+            assertEquals(Arrays.asList("高等数学-极限/001.png","高等数学-极限/002.png"),entries);
+        } finally {
+            SlideExporter.cleanup(outDir);
         }
     }
 

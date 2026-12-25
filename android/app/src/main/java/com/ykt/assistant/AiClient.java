@@ -27,9 +27,9 @@ class AiClient implements AutoCloseable {
     interface ModelClientFactory {AiClient open(String userAgent);}
     private final AiConfig config;private final String userAgent;private final OkHttpClient http;
     private volatile Call pending;private volatile boolean cancelled;
-    AiClient(String userAgent){this(null,userAgent,new OkHttpClient.Builder());}
+    AiClient(String userAgent){this(null,userAgent,HttpRuntime.newClientBuilder());}
     AiClient(String userAgent,OkHttpClient.Builder transport){this(null,userAgent,transport);}
-    AiClient(AiConfig config,String userAgent){this(config,userAgent,new OkHttpClient.Builder());}
+    AiClient(AiConfig config,String userAgent){this(config,userAgent,HttpRuntime.newClientBuilder());}
     AiClient(AiConfig config,String userAgent,OkHttpClient.Builder transport){this.config=config;this.userAgent=UserAgent.validate(userAgent);http=transport.cookieJar(CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(20,TimeUnit.SECONDS).readTimeout(100,TimeUnit.SECONDS).callTimeout(120,TimeUnit.SECONDS).build();}
 
     AiQuestion.Result analyze(AiQuestion question,byte[] jpeg)throws Exception{

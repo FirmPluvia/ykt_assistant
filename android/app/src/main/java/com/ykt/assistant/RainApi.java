@@ -75,7 +75,7 @@ public class RainApi implements AutoCloseable {
         this(HttpUrl.get("https://"+HOSTS[service]+"/"),storage);
     }
     RainApi(HttpUrl base,CookieStorage storage) throws Exception {
-        this(base,storage,new OkHttpClient.Builder());
+        this(base,storage,HttpRuntime.newClientBuilder());
     }
     RainApi(HttpUrl base,CookieStorage storage,OkHttpClient.Builder transport) throws Exception {
         this.base=base; this.storage=storage; jar=new Jar(storage);
@@ -562,7 +562,7 @@ public class RainApi implements AutoCloseable {
         synchronized(jar) { jar.cookies.clear(); jar.revision++; }
     }
     @Override public void close() {
-        cancel(); http.connectionPool().evictAll();
+        cancel(); if(http.connectionPool()!=HttpRuntime.sharedClient().connectionPool()) http.connectionPool().evictAll();
         synchronized(jar) { jar.cookies.clear(); }
     }
     public void clearCookies() throws Exception { jar.clear(); }

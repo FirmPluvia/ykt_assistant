@@ -54,6 +54,9 @@ final class BatchSlideExporter {
 
     interface TargetOpener {
         DownloadSettings.Target open(String fileName,String mime) throws Exception;
+        default DownloadSettings.Target openInSubDir(String subDir,String fileName,String mime) throws Exception {
+            return open(subDir+"/"+fileName,mime);
+        }
     }
 
     interface ProgressListener {
@@ -113,7 +116,7 @@ final class BatchSlideExporter {
 
         String summaryLine() {
             StringBuilder sb=new StringBuilder();
-            sb.append("成功导出 ").append(exportedDecks).append(" 份 ").append(format.toUpperCase(Locale.ROOT)).append(" 课件");
+            sb.append("成功导出 ").append(exportedDecks).append(" 份 ").append(DownloadSettings.formatLabel(format)).append(" 课件");
             if(skippedLessons>0) sb.append(" · ").append(skippedLessons).append(" 节无课件");
             if(failedLessons>0) sb.append(" · ").append(failedLessons).append(" 节读取失败");
             if(failedDecks>0) sb.append(" · ").append(failedDecks).append(" 份导出失败");
@@ -123,7 +126,7 @@ final class BatchSlideExporter {
 
     static String mergedArchiveName(String format,long nowMs) {
         String stamp=new SimpleDateFormat("yyyyMMdd-HHmm",Locale.ROOT).format(new Date(nowMs));
-        return "雨课堂课件批量导出-"+format.toUpperCase(Locale.ROOT)+"-"+stamp+".zip";
+        return "雨课堂课件批量导出-"+DownloadSettings.formatLabel(format)+"-"+stamp+".zip";
     }
 
     static String deckBaseName(LessonItem lesson,String deckTitle) {
@@ -175,18 +178,17 @@ final class BatchSlideExporter {
                     warnings.add(lesson.label()+"：课堂详情读取失败（"+messageOf(e)+"）");
                     continue;
                 }
-                JSONArray presentations=report==null?new JSONArray():report.presentations();
-                if(presentations.length()==0) {
+                List<ClassroomModels.PresentationSummary> presentations=report==null?Collections.emptyList():report.presentationList();
+                if(presentations.isEmpty()) {
                     skippedLessons++;
                     continue;
                 }
-                int deckCount=presentations.length();
+                int deckCount=presentations.size();
                 for(int di=0;di<deckCount;di++) {
                     active(cancelled);
-                    JSONObject item=presentations.optJSONObject(di);
-                    if(item==null) continue;
-                    String presentationId=item.optString("presentationId",item.optString("id","")).trim();
-                    String deckTitle=item.optString("title","课件 "+(di+1));
+                    ClassroomModels.PresentationSummary item=presentations.get(di);
+                    String presentationId=item.presentationId;
+                    String deckTitle=item.title;
                     if(presentationId.isEmpty()) {
                         failedDecks++;
                         warnings.add(lesson.label()+" / "+deckTitle+"：缺少课件标识");
@@ -217,26 +219,63 @@ final class BatchSlideExporter {
                                 :"正在写入文件";
                             publish(listener,new Progress(lessonIdx+1,totalLessons,deckIdx+1,deckCount,finalExported,finalSkipped,finalFailed,lesson.label(),finalTitle,detail,pct));
                         };
-                        File built=SlideExporter.buildFile(source::slideImage,full,format,deckDir,deckProgress,cancelled);
-                        String fileName=DownloadSettings.uniqueName(deckBaseName(lesson,finalTitle),format,usedNames);
-                        if(mergeToSingleZip) {
-                            mergedZip.putNextEntry(new ZipEntry(fileName));
-                            try(FileInputStream in=new FileInputStream(built)) {
-                                byte[] buf=new byte[32768]; int n;
-                                while((n=in.read(buf))!=-1) { active(cancelled); mergedZip.write(buf,0,n); }
-                            }
-                            mergedZip.closeEntry();
-                            exportedDecks++;
-                        } else {
-                            DownloadSettings.Target target=targetOpener.open(fileName,mime);
-                            try {
-                                SlideExporter.copyToStream(built,target.openOutputStream(),slides.length(),deckProgress,cancelled);
-                                target.commit();
-                                savedPaths.add(target.displayPath);
+                        if(DownloadSettings.FORMAT_IMAGES.equals(format)) {
+                            String folderName=DownloadSettings.uniqueName(deckBaseName(lesson,finalTitle),"",usedNames);
+                            java.util.concurrent.atomic.AtomicReference<Double> ratioRef=new java.util.concurrent.atomic.AtomicReference<>(16.0/9);
+                            List<File> pageFiles=SlideExporter.fetchAllSlides(source::slideImage,full,format,deckDir,ratioRef,deckProgress,cancelled);
+                            if(mergeToSingleZip) {
+                                for(int pi=0;pi<pageFiles.size();pi++) {
+                                    active(cancelled);
+                                    File pf=pageFiles.get(pi);
+                                    String ext=pf.getName().substring(pf.getName().lastIndexOf('.'));
+                                    mergedZip.putNextEntry(new ZipEntry(folderName+"/"+String.format(Locale.ROOT,"%03d",pi+1)+ext));
+                                    try(FileInputStream in=new FileInputStream(pf)) {
+                                        byte[] buf=new byte[32768]; int n;
+                                        while((n=in.read(buf))!=-1) { active(cancelled); mergedZip.write(buf,0,n); }
+                                    }
+                                    mergedZip.closeEntry();
+                                }
                                 exportedDecks++;
-                            } catch(Exception e) {
-                                target.abort();
-                                throw e;
+                            } else {
+                                for(int pi=0;pi<pageFiles.size();pi++) {
+                                    active(cancelled);
+                                    File pf=pageFiles.get(pi);
+                                    String ext=pf.getName().substring(pf.getName().lastIndexOf('.'));
+                                    String pageName=String.format(Locale.ROOT,"%03d",pi+1)+ext;
+                                    DownloadSettings.Target target=targetOpener.openInSubDir(folderName,pageName,SlideExporter.imageMimeForExt(ext));
+                                    try {
+                                        SlideExporter.copyToStream(pf,target.openOutputStream(),pageFiles.size(),null,cancelled);
+                                        target.commit();
+                                    } catch(Exception e) {
+                                        target.abort();
+                                        throw e;
+                                    }
+                                }
+                                savedPaths.add(folderName);
+                                exportedDecks++;
+                            }
+                        } else {
+                            File built=SlideExporter.buildFile(source::slideImage,full,format,deckDir,deckProgress,cancelled);
+                            String fileName=DownloadSettings.uniqueName(deckBaseName(lesson,finalTitle),format,usedNames);
+                            if(mergeToSingleZip) {
+                                mergedZip.putNextEntry(new ZipEntry(fileName));
+                                try(FileInputStream in=new FileInputStream(built)) {
+                                    byte[] buf=new byte[32768]; int n;
+                                    while((n=in.read(buf))!=-1) { active(cancelled); mergedZip.write(buf,0,n); }
+                                }
+                                mergedZip.closeEntry();
+                                exportedDecks++;
+                            } else {
+                                DownloadSettings.Target target=targetOpener.open(fileName,mime);
+                                try {
+                                    SlideExporter.copyToStream(built,target.openOutputStream(),slides.length(),deckProgress,cancelled);
+                                    target.commit();
+                                    savedPaths.add(target.displayPath);
+                                    exportedDecks++;
+                                } catch(Exception e) {
+                                    target.abort();
+                                    throw e;
+                                }
                             }
                         }
                     } catch(InterruptedIOException e) {

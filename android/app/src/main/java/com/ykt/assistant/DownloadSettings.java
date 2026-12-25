@@ -6,6 +6,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -18,13 +19,24 @@ import java.io.OutputStream;
 import java.util.Locale;
 import java.util.Set;
 
-/** Shared download destination preferences and writers for single, image, and batch exports. */
+/** Shared save/download preferences (path, default format/mode, prompt toggles) and file writers. */
 final class DownloadSettings {
     static final String KEY_SUBDIR="download_subdir";
     static final String KEY_TREE_URI="download_tree_uri";
     static final String KEY_TREE_LABEL="download_tree_label";
     static final String KEY_ASK_EVERY_TIME="download_ask_every_time";
+    static final String KEY_ASK_SINGLE_SETTINGS="download_ask_single_settings";
+    static final String KEY_ASK_BATCH_SETTINGS="download_ask_batch_settings";
+    static final String KEY_SINGLE_FORMAT="download_single_format";
+    static final String KEY_SINGLE_FORMAT_SET="download_single_format_set";
+    static final String KEY_BATCH_FORMAT="download_batch_format";
+    static final String KEY_BATCH_MERGE="download_batch_merge";
+    static final String KEY_BATCH_DEFAULTS_SET="download_batch_defaults_set";
+
     static final String DEFAULT_SUBDIR="雨课堂课件";
+    static final String FORMAT_PPTX="pptx";
+    static final String FORMAT_ZIP="zip";
+    static final String FORMAT_IMAGES="images";
     static final int MAX_SUBDIR_LENGTH=120;
 
     static final class Target {
@@ -98,6 +110,49 @@ final class DownloadSettings {
         return prefs!=null&&prefs.getBoolean(KEY_ASK_EVERY_TIME,false);
     }
 
+    static boolean askSingleSettings(SharedPreferences prefs) {
+        return prefs==null||prefs.getBoolean(KEY_ASK_SINGLE_SETTINGS,true);
+    }
+
+    static boolean askBatchSettings(SharedPreferences prefs) {
+        return prefs==null||prefs.getBoolean(KEY_ASK_BATCH_SETTINGS,true);
+    }
+
+    static String singleFormat(SharedPreferences prefs) {
+        if(prefs==null) return FORMAT_PPTX;
+        return normalizeFormat(prefs.getString(KEY_SINGLE_FORMAT,FORMAT_PPTX));
+    }
+
+    static boolean hasSingleDefaults(SharedPreferences prefs) {
+        return prefs!=null&&prefs.getBoolean(KEY_SINGLE_FORMAT_SET,false);
+    }
+
+    static String batchFormat(SharedPreferences prefs) {
+        if(prefs==null) return FORMAT_PPTX;
+        return normalizeFormat(prefs.getString(KEY_BATCH_FORMAT,FORMAT_PPTX));
+    }
+
+    static boolean batchMerge(SharedPreferences prefs) {
+        return prefs==null||prefs.getBoolean(KEY_BATCH_MERGE,true);
+    }
+
+    static boolean hasBatchDefaults(SharedPreferences prefs) {
+        return prefs!=null&&prefs.getBoolean(KEY_BATCH_DEFAULTS_SET,false);
+    }
+
+    static String normalizeFormat(String format) {
+        String v=format==null?"":format.trim();
+        if(FORMAT_ZIP.equalsIgnoreCase(v)) return FORMAT_ZIP;
+        if(FORMAT_IMAGES.equalsIgnoreCase(v)) return FORMAT_IMAGES;
+        return FORMAT_PPTX;
+    }
+
+    static String formatLabel(String format) {
+        String norm=normalizeFormat(format);
+        if(FORMAT_IMAGES.equals(norm)) return "纯图片";
+        return norm.toUpperCase(Locale.ROOT);
+    }
+
     static String displayPath(SharedPreferences prefs) {
         String uri=treeUriString(prefs);
         if(!uri.isEmpty()) {
@@ -109,7 +164,19 @@ final class DownloadSettings {
 
     static String summary(SharedPreferences prefs) {
         String path=displayPath(prefs);
-        return askEveryTime(prefs)?"每次询问保存位置 · 默认 "+path:path;
+        String single=formatLabel(singleFormat(prefs));
+        String batch=formatLabel(batchFormat(prefs))+"/"+(batchMerge(prefs)?"合并ZIP":"逐个保存");
+        return path+" · 单份 "+single+" · 批量 "+batch;
+    }
+
+    static String sanitizeFolderSegment(String raw,String fallback) {
+        return sanitizeFileName(raw,fallback,80);
+    }
+
+    static String displaySubDirPath(SharedPreferences prefs,Uri overrideTreeUri,String extraSubDir) {
+        String base=overrideTreeUri!=null?formatTreeLabel(overrideTreeUri):displayPath(prefs);
+        String child=sanitizeFolderSegment(extraSubDir,"");
+        return child.isEmpty()?base:base+"/"+child;
     }
 
     static void saveSubDir(SharedPreferences prefs,String raw) {
@@ -135,12 +202,52 @@ final class DownloadSettings {
         prefs.edit().putBoolean(KEY_ASK_EVERY_TIME,ask).apply();
     }
 
+    static void setAskSingleSettings(SharedPreferences prefs,boolean ask) {
+        prefs.edit().putBoolean(KEY_ASK_SINGLE_SETTINGS,ask).apply();
+    }
+
+    static void setAskBatchSettings(SharedPreferences prefs,boolean ask) {
+        prefs.edit().putBoolean(KEY_ASK_BATCH_SETTINGS,ask).apply();
+    }
+
+    static void saveSingleFormat(SharedPreferences prefs,String format) {
+        prefs.edit()
+            .putString(KEY_SINGLE_FORMAT,normalizeFormat(format))
+            .putBoolean(KEY_SINGLE_FORMAT_SET,true)
+            .apply();
+    }
+
+    static void rememberFirstSingleFormat(SharedPreferences prefs,String format) {
+        if(prefs==null||hasSingleDefaults(prefs)) return;
+        saveSingleFormat(prefs,format);
+    }
+
+    static void saveBatchMode(SharedPreferences prefs,String format,boolean merge) {
+        prefs.edit()
+            .putString(KEY_BATCH_FORMAT,normalizeFormat(format))
+            .putBoolean(KEY_BATCH_MERGE,merge)
+            .putBoolean(KEY_BATCH_DEFAULTS_SET,true)
+            .apply();
+    }
+
+    static void rememberFirstBatchMode(SharedPreferences prefs,String format,boolean merge) {
+        if(prefs==null||hasBatchDefaults(prefs)) return;
+        saveBatchMode(prefs,format,merge);
+    }
+
     static void reset(SharedPreferences prefs) {
         prefs.edit()
             .remove(KEY_SUBDIR)
             .remove(KEY_TREE_URI)
             .remove(KEY_TREE_LABEL)
             .remove(KEY_ASK_EVERY_TIME)
+            .remove(KEY_ASK_SINGLE_SETTINGS)
+            .remove(KEY_ASK_BATCH_SETTINGS)
+            .remove(KEY_SINGLE_FORMAT)
+            .remove(KEY_SINGLE_FORMAT_SET)
+            .remove(KEY_BATCH_FORMAT)
+            .remove(KEY_BATCH_MERGE)
+            .remove(KEY_BATCH_DEFAULTS_SET)
             .apply();
     }
 
@@ -214,21 +321,54 @@ final class DownloadSettings {
     }
 
     static Target openTarget(Context context,SharedPreferences prefs,Uri overrideTreeUri,String fileName,String mime) throws Exception {
+        return openTargetInSubDir(context,prefs,overrideTreeUri,null,fileName,mime);
+    }
+
+    static Target openTargetInSubDir(Context context,SharedPreferences prefs,Uri overrideTreeUri,String extraSubDir,String fileName,String mime) throws Exception {
         String safeName=sanitizeFileName(fileName,"雨课堂课件",120);
+        String childDir=extraSubDir==null||extraSubDir.trim().isEmpty()?"":sanitizeFolderSegment(extraSubDir,"课堂课件");
         Uri activeTree=overrideTreeUri!=null?overrideTreeUri:treeUri(prefs);
-        if(activeTree!=null) return openTreeTarget(context,activeTree,safeName,mime);
-        String sub=subDir(prefs);
+        if(activeTree!=null) return openTreeTarget(context,activeTree,childDir,safeName,mime);
+        String sub=childDir.isEmpty()?subDir(prefs):subDir(prefs)+"/"+childDir;
         if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q) return openMediaStoreTarget(context,sub,safeName,mime);
         return openLegacyFileTarget(context,sub,safeName);
     }
 
-    private static Target openTreeTarget(Context context,Uri treeUri,String fileName,String mime) throws Exception {
+    private static Target openTreeTarget(Context context,Uri treeUri,String childDir,String fileName,String mime) throws Exception {
         ContentResolver resolver=context.getContentResolver();
-        String treeDocId=DocumentsContract.getTreeDocumentId(treeUri);
-        Uri parentDoc=DocumentsContract.buildDocumentUriUsingTree(treeUri,treeDocId);
+        String parentDocId=DocumentsContract.getTreeDocumentId(treeUri);
+        Uri parentDoc=DocumentsContract.buildDocumentUriUsingTree(treeUri,parentDocId);
+        String labelBase=formatTreeLabel(treeUri);
+        if(childDir!=null&&!childDir.isEmpty()) {
+            Uri subFolder=findOrCreateTreeSubDir(resolver,treeUri,parentDocId,parentDoc,childDir);
+            if(subFolder==null) throw new IOException("无法在所选目录中创建子目录："+childDir);
+            parentDoc=subFolder;
+            labelBase=labelBase+"/"+childDir;
+        }
         Uri created=DocumentsContract.createDocument(resolver,parentDoc,mime,fileName);
         if(created==null) throw new IOException("无法在所选目录中创建文件，请重新授权目录");
-        return new Target(context,created,null,formatTreeLabel(treeUri)+"/"+fileName,false);
+        return new Target(context,created,null,labelBase+"/"+fileName,false);
+    }
+
+    private static Uri findOrCreateTreeSubDir(ContentResolver resolver,Uri treeUri,String parentDocId,Uri parentDoc,String dirName) throws Exception {
+        Uri childrenUri=DocumentsContract.buildChildDocumentsUriUsingTree(treeUri,parentDocId);
+        String[] projection={
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        try(Cursor cursor=resolver.query(childrenUri,projection,null,null,null)) {
+            if(cursor!=null) {
+                while(cursor.moveToNext()) {
+                    String name=cursor.getString(1);
+                    String type=cursor.getString(2);
+                    if(dirName.equals(name)&&DocumentsContract.Document.MIME_TYPE_DIR.equals(type)) {
+                        return DocumentsContract.buildDocumentUriUsingTree(treeUri,cursor.getString(0));
+                    }
+                }
+            }
+        } catch(Exception ignored) {}
+        return DocumentsContract.createDocument(resolver,parentDoc,DocumentsContract.Document.MIME_TYPE_DIR,dirName);
     }
 
     @TargetApi(Build.VERSION_CODES.Q)

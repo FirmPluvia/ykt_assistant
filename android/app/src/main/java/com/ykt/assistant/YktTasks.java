@@ -22,7 +22,7 @@ import org.json.JSONObject;
 final class YktTasks {
     private static final String ALIAS="rain.assistant.task-token.v1";
     private static final MediaType JSON=MediaType.get("application/json");
-    private static final OkHttpClient HTTP=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+    private static final OkHttpClient HTTP=HttpRuntime.newClientBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(50,java.util.concurrent.TimeUnit.SECONDS).build();
     private final HttpUrl origin;
     private final String token;

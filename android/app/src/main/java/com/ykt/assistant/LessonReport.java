@@ -11,6 +11,7 @@ final class LessonReport {
     LessonReport(String id,JSONObject info,JSONObject detail,String infoError,String detailError) { lessonId=id; this.info=info; this.detail=detail; this.infoError=infoError; this.detailError=detailError; }
     JSONObject attendance() { return detail==null?null:detail.optJSONObject("detail"); }
     JSONArray presentations() { JSONArray list=detail==null?null:detail.optJSONArray("presentation"); return list==null?new JSONArray():list; }
+    java.util.List<ClassroomModels.PresentationSummary> presentationList() { return ClassroomModels.PresentationSummary.listFrom(presentations()); }
     boolean signed() { JSONObject a=attendance(); return detailError==null&&a!=null&&a.optInt("valid",-1)==1&&a.optLong("checkInTime",0)>0; }
     boolean ongoing() {
         if(info==null||infoError!=null)return false;
