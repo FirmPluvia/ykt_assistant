@@ -52,6 +52,9 @@ public class MainActivity extends Activity {
     private HistoryExerciseController historyExerciseController;
     private FeedFilterController feedFilterController;
     private LocationCheckinController locationController;
+    private UpdateController updateController;
+    private AccountManagerController accountManagerController;
+    private AuthController authController;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final HttpRuntime.Pools ioPools=new HttpRuntime.Pools();
     private final ExecutorService workers=ioPools.realtime;
@@ -88,6 +91,9 @@ public class MainActivity extends Activity {
     private ImageView slideImage;
     private CheckBox follow;
     private LinearLayout thumbStrip;
+    private SlideReaderController slideReaderController;
+    private FeedViewRenderer.FeedCardHost feedCardHost;
+    private FeedViewRenderer.DetailHost feedDetailHost;
     private JSONObject user,presentation;
     private CourseCatalog catalog;
     private String courseError;
@@ -214,13 +220,155 @@ public class MainActivity extends Activity {
                 checkingLocation=checking; locationSubmitting=submitting; locationDialog=dialog; locationSyncJob=syncJob;
             }
         });
+        updateController=new UpdateController(new UpdateController.Host() {
+            @Override public Activity activity() { return MainActivity.this; }
+            @Override public Handler ui() { return ui; }
+            @Override public SharedPreferences prefs() { return prefs; }
+            @Override public UpdateChecker createUpdateChecker() { return MainActivity.this.createUpdateChecker(); }
+            @Override public void openWeb(String url) { MainActivity.this.openWeb(url); }
+            @Override public void toast(String message) { MainActivity.this.toast(message); }
+            @Override public void showSheet(UiKit.Sheet sheet) { showUiSheet(sheet); }
+            @Override public void untrackDialog(Dialog dialog) { dialogs.remove(dialog); }
+            @Override public void onExitAfterUpdateFailure() { accountEpoch++; loginEpoch++; if(authController!=null) authController.closeAll(); if(api!=null) api.cancel(); }
+            @Override public void syncUpdateState(boolean checking,Dialog dialog,UpdateInfo pending,boolean exiting) {
+                checkingUpdate=checking; updateDialog=dialog; pendingUpdate=pending; exitingForUpdate=exiting;
+            }
+        });
+        accountManagerController=new AccountManagerController(new AccountManagerController.Host() {
+            @Override public Activity activity() { return MainActivity.this; }
+            @Override public Handler ui() { return ui; }
+            @Override public SharedPreferences prefs() { return prefs; }
+            @Override public AccountStore accounts() { return accounts; }
+            @Override public SessionVault vault() { return vault; }
+            @Override public LessonCache lessonCache() { return lessonCache; }
+            @Override public RainApi api() { return api; }
+            @Override public JSONObject user() { return user; }
+            @Override public int accountEpoch() { return accountEpoch; }
+            @Override public boolean isAccountOperationBlocked() { return accountOperationBlocked(); }
+            @Override public SyncSettings syncSettings() { return MainActivity.this.syncSettings(); }
+            @Override public RainApi createSavedAccountClient(AccountStore.Account account) throws Exception { return MainActivity.this.createSavedAccountClient(account); }
+            @Override public void retire(RainApi client) { MainActivity.this.retire(client); }
+            @Override public void resetAccount(boolean explicitLogout) { MainActivity.this.resetAccount(explicitLogout); }
+            @Override public void loginSuccess(JSONObject profile,RainApi client) { MainActivity.this.loginSuccess(profile,client); }
+            @Override public void logout() { MainActivity.this.logout(); }
+            @Override public void openLogin() { MainActivity.this.openLogin(); }
+            @Override public void showSheet(UiKit.Sheet sheet) { showUiSheet(sheet); }
+            @Override public void toast(String message) { MainActivity.this.toast(message); }
+            @Override public String error(Exception e) { return MainActivity.this.error(e); }
+            @Override public <T> void runWork(AccountManagerController.Task<T> task,AccountManagerController.Done<T> done,AccountManagerController.Fail fail) { work(task::get,done::accept,fail::accept); }
+            @Override public void syncAccountManagerState(boolean switching,MultiAccountCheckin batchJob,String addingFrom) {
+                switchingAccount=switching; batchCheckin=batchJob; addingAccountFrom=addingFrom;
+            }
+        });
+        authController=new AuthController(new AuthController.Host() {
+            @Override public Activity activity() { return MainActivity.this; }
+            @Override public Handler ui() { return ui; }
+            @Override public SharedPreferences prefs() { return prefs; }
+            @Override public SessionVault vault() { return vault; }
+            @Override public LessonCache lessonCache() { return lessonCache; }
+            @Override public RainApi api() { return api; }
+            @Override public void setApi(RainApi next) { api=next; }
+            @Override public JSONObject user() { return user; }
+            @Override public boolean isBlockedForLogin() { return downloading||joining||batchCheckin!=null||switchingAccount; }
+            @Override public boolean isBlockedForCookieLogin() { return downloading||pendingFormat!=null||joining||checkingCredentials||checkingLocation||locationSubmitting; }
+            @Override public boolean isBlockedForAccountLogin() { return downloading||joining; }
+            @Override public int nextLoginEpoch() { return ++loginEpoch; }
+            @Override public int loginEpoch() { return loginEpoch; }
+            @Override public void bumpAccountEpochAndResetBusy() { accountEpoch++; busyCount=0; showLoading(); }
+            @Override public RainApi configureApi(RainApi client) { return MainActivity.this.configureApi(client); }
+            @Override public RainApi createLoginClient(int service,RainApi.CookieStorage storage) throws Exception { return MainActivity.this.createLoginClient(service,storage); }
+            @Override public Dialog showHumanVerification(RainApi client,HumanVerification.Callback callback) { return MainActivity.this.showHumanVerification(client,callback); }
+            @Override public void retire(RainApi client) { MainActivity.this.retire(client); }
+            @Override public void resetAccount(boolean explicitLogout) { MainActivity.this.resetAccount(explicitLogout); }
+            @Override public void loginSuccess(JSONObject profile,RainApi client) { MainActivity.this.loginSuccess(profile,client); }
+            @Override public void maybeRestoreAddedAccount() { MainActivity.this.maybeRestoreAddedAccount(); }
+            @Override public void showSheet(UiKit.Sheet sheet) { showUiSheet(sheet); }
+            @Override public void toast(String message) { MainActivity.this.toast(message); }
+            @Override public String error(Exception e) { return MainActivity.this.error(e); }
+            @Override public <T> void runWork(AuthController.Task<T> task,AuthController.Done<T> done,AuthController.Fail fail) { work(task::get,done::accept,fail::accept); }
+            @Override public void syncAuthState(Dialog login,Dialog cookie,QrLoginController qr) {
+                loginDialog=login; cookieDialog=cookie; qrController=qr;
+            }
+        });
+        feedCardHost=new FeedViewRenderer.FeedCardHost() {
+            @Override public Activity activity() { return MainActivity.this; }
+            @Override public boolean isBatchSelectMode() { return batchSelectMode; }
+            @Override public java.util.Set<String> batchSelectedLessons() { return batchSelectedLessons; }
+            @Override public java.util.Map<String,LessonReport> reports() { return reports; }
+            @Override public CourseCatalog catalog() { return catalog; }
+            @Override public String formatTime(long millis) { return time(millis); }
+            @Override public void toast(String message) { MainActivity.this.toast(message); }
+            @Override public void onSelectionChanged() { bindFeed(); }
+            @Override public void openActivity(ActivityFeed.Entry entry) { MainActivity.this.openActivity(entry); }
+        };
+        feedDetailHost=new FeedViewRenderer.DetailHost() {
+            @Override public Activity activity() { return MainActivity.this; }
+            @Override public CourseCatalog catalog() { return catalog; }
+            @Override public String formatTime(long millis) { return time(millis); }
+            @Override public CourseCatalog.Entry liveActivityEntry(ActivityFeed.Entry entry) { return MainActivity.this.liveActivityEntry(entry); }
+            @Override public void addBackLink(String label,Runnable action) { backLink(label,action); }
+            @Override public void addSection(String title,String actionLabel,Runnable action) { section(title,actionLabel,action); }
+            @Override public void addCard(LinearLayout card) { MainActivity.this.addCard(card); }
+            @Override public void addEmptyCard(String title,String subtitle,String actionLabel,Runnable action) { emptyCard(title,subtitle,actionLabel,action); }
+            @Override public void onShowFeed() { showFeed(); }
+            @Override public void onRefreshReport() { loadActivityReport(true); }
+            @Override public void onOpenHistoryExercises() { openHistoryExercises(); }
+            @Override public void onConfirmCheckin(CourseCatalog.Entry live) { confirmCheckin(live); }
+            @Override public void onOpenPresentation(JSONObject summary) { loadHistoryPresentation(summary); }
+        };
+        slideReaderController=new SlideReaderController(new SlideReaderController.Host() {
+            @Override public Activity activity() { return MainActivity.this; }
+            @Override public SharedPreferences prefs() { return prefs; }
+            @Override public Handler ui() { return ui; }
+            @Override public ExecutorService realtimePool() { return workers; }
+            @Override public ExecutorService backgroundPool() { return ioPools.background; }
+            @Override public LruCache<String,Bitmap> bitmaps() { return bitmaps; }
+            @Override public RainApi api() { return api; }
+            @Override public int accountEpoch() { return accountEpoch; }
+            @Override public int tab() { return tab; }
+            @Override public boolean isHistoricalReader() { return dynamicView==HISTORY_READER; }
+            @Override public boolean hasLesson() { return MainActivity.this.hasLesson(); }
+            @Override public String courseName() { return dynamicView==HISTORY_READER&&selectedActivity!=null?selectedActivity.course():hasLesson()?currentCourse:""; }
+            @Override public String connectionText() { return connection; }
+            @Override public String historyError() { return historyError; }
+            @Override public JSONObject readerPresentation() { return MainActivity.this.readerPresentation(); }
+            @Override public int readerIndex() { return MainActivity.this.readerIndex(); }
+            @Override public void setReaderIndex(boolean historical,int index) { if(historical) historyPage=index; else page=index; }
+            @Override public int nextImageEpoch() { return ++imageEpoch; }
+            @Override public int currentImageEpoch() { return imageEpoch; }
+            @Override public void syncReaderViews(ImageView sImg,TextView sNum,LinearLayout tStrip,CheckBox fCheck,TextView cLabel,Button qEntry) {
+                slideImage=sImg; slideNumber=sNum; thumbStrip=tStrip; follow=fCheck; connectionLabel=cLabel; quizEntry=qEntry;
+            }
+            @Override public void syncFullScreenViews(Dialog fDialog,ZoomImageView fImage) { fullDialog=fDialog; fullImage=fImage; }
+            @Override public void addCard(LinearLayout card) { MainActivity.this.addCard(card); }
+            @Override public void addEmptyCard(String title,String subtitle,String actionLabel,Runnable action) { emptyCard(title,subtitle,actionLabel,action); }
+            @Override public void onGoToCourses() { tab=0; render(); }
+            @Override public void onConnectClass() { connectClass(); }
+            @Override public void onRefreshDeck(boolean historical) { if(historical) loadHistoryPresentation(historySummary,true); else fetchPresentation(true); }
+            @Override public void onOpenDownloadOptions() { downloadOptions(); }
+            @Override public void onOpenImageOptions() { imageOptions(); }
+            @Override public void onOpenClassroomQuiz() { openClassroomQuiz(); }
+            @Override public void onUpdateQuizEntry() { updateQuizEntry(); }
+            @Override public void onCheckLocation() { checkLocation(); }
+            @Override public void addSyncControlsIfAvailable(LinearLayout targetBody) {
+                SyncSettings sync=syncSettings();
+                if(sync!=null&&sync.available()) {
+                    targetBody.addView(new SyncControls(MainActivity.this,sync,SyncSettings.CHECKIN,() -> {
+                        if(sync.enabled(SyncSettings.CHECKIN)&&hasLesson()&&!accountOperationBlocked()) startOtherCheckins(api.lesson(),sync.selected(SyncSettings.CHECKIN));
+                    }));
+                    gap(targetBody,10);
+                }
+            }
+            @Override public void toast(String message) { MainActivity.this.toast(message); }
+            @Override public String error(Exception e) { return MainActivity.this.error(e); }
+        });
     }
     private void showUiSheet(UiKit.Sheet sheet) {
         dialogs.removeIf(d -> !d.isShowing()); dialogs.add(sheet.dialog);
         sheet.dialog.setContentView(sheet.panel);
         sheet.dialog.show();
     }
-    private TextView pill(String value,int color,int background) { TextView t=text(value,11,color,true); t.setPadding(dp(10),dp(5),dp(10),dp(5)); t.setBackground(bg(background,20,0)); t.setGravity(Gravity.CENTER); return t; }
+    private TextView pill(String value,int color,int background) { return UiKit.pill(this,value,color,background); }
     private LinearLayout compactCard() { return UiKit.compactCard(this); }
     private LinearLayout card() { LinearLayout c=column(); c.setPadding(dp(18),dp(18),dp(18),dp(18)); c.setBackground(bg(WHITE,20,LINE)); return c; }
     private void addCard(LinearLayout c) { body.addView(c,lp(-1,-2)); gap(body,12); }
@@ -469,7 +617,7 @@ public class MainActivity extends Activity {
     }
     private void showLiveClass(CourseCatalog.Entry entry,boolean fresh) {
         currentCourse=entry.course.optString("course_name","当前课堂");
-        if(fresh) { classroomFinished=false; classroomConnectionRevision++; closeQuiz(); ensureQuiz(); cancelLocationFlow(); lessonEpoch++; fetchingPpt=false; presentation=null; page=0; bitmaps.evictAll(); connection="正在连接课堂…"; }
+        if(fresh) { classroomFinished=false; classroomConnectionRevision++; closeQuiz(); ensureQuiz(); cancelLocationFlow(); lessonEpoch++; fetchingPpt=false; presentation=null; page=0; bitmaps.evictAll(); if(slideReaderController!=null) slideReaderController.clearPrefetching(); connection="正在连接课堂…"; }
         tab=1; dynamicView=LIVE_READER; render(); if(fresh)connectClass();SyncSettings sync=syncSettings();if(sync!=null&&sync.available()&&sync.enabled(SyncSettings.CHECKIN))startOtherCheckins(api.lesson(),sync.selected(SyncSettings.CHECKIN));
     }
     private static final int FEED=0,DETAIL=1,LIVE_READER=2,HISTORY_READER=3;
@@ -591,113 +739,12 @@ public class MainActivity extends Activity {
     private boolean batchSelectMode;
     private final java.util.LinkedHashSet<String> batchSelectedLessons=new java.util.LinkedHashSet<>();
     private int feedAccount=-1;
-    private final java.util.Map<String,FeedCard> feedCards=new java.util.LinkedHashMap<>();
+    private final java.util.Map<String,FeedViewRenderer.FeedCard> feedCards=new java.util.LinkedHashMap<>();
     private String feedKey(ActivityFeed.Entry entry) { return entry.lessonId().isEmpty()?ActivityFeed.label(entry.raw,"id",entry.raw.toString()):"lesson:"+entry.lessonId(); }
     private void clearFeedViews() {
         feedScroll=null; feedBody=null; feedRows=null; feedWarning=null; feedEmpty=null; feedBatchBar=null; feedBatchCount=null; feedBatchToggle=null; feedBatchMore=null; feedBatchAll=null; feedBatchStart=null; feedCards.clear(); feedAccount=-1;
     }
     private void setLabel(TextView view,String value) { if(!view.getText().toString().equals(value)) view.setText(value); }
-    private final class FeedCard {
-        ActivityFeed.Entry entry;
-        final LinearLayout view, status;
-        final CheckBox selector;
-        final TextView course,title,metadata,attendance;
-        final View signedIcon,absentIcon,pendingIcon;
-
-        FeedCard(ActivityFeed.Entry entry) {
-            view=compactCard();
-            view.setOrientation(LinearLayout.HORIZONTAL);
-            view.setGravity(Gravity.CENTER_VERTICAL);
-            view.setPadding(dp(14),dp(11),dp(14),dp(11));
-            view.setMinimumHeight(dp(76));
-            view.setTag("feed-card");
-            LinearLayout summary=column();
-            course=text("",15,INK,true);
-            course.setMaxLines(2);
-            course.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            summary.addView(course);
-            title=text("",12,INK,false);
-            title.setMaxLines(2);
-            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams titleSpace=lp(-1,-2);
-            titleSpace.topMargin=dp(4);
-            summary.addView(title,titleSpace);
-            metadata=text("",11,MUTED,false);
-            metadata.setMaxLines(2);
-            metadata.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            gap(summary,5);
-            summary.addView(metadata);
-            view.addView(summary,new LinearLayout.LayoutParams(0,-2,1));
-
-            status=column();
-            status.setGravity(Gravity.CENTER);
-            status.setTag("feed-attendance");
-            signedIcon=Icon(MainActivity.this,ATTENDANCE_CHECK,GREEN);
-            absentIcon=Icon(MainActivity.this,ATTENDANCE_CROSS,ATTENDANCE_WARNING);
-            pendingIcon=Icon(MainActivity.this,ATTENDANCE_PENDING,MUTED);
-            pendingIcon.setTag("attendance-pending");
-            signedIcon.setTag("attendance-check");
-            absentIcon.setTag("attendance-cross");
-            status.addView(signedIcon,lp(22,22));
-            status.addView(absentIcon,lp(22,22));
-            status.addView(pendingIcon,lp(22,22));
-            attendance=text("",11,MUTED,true);
-            attendance.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams statusText=lp(-1,-2);
-            statusText.topMargin=dp(3);
-            status.addView(attendance,statusText);
-            LinearLayout.LayoutParams statusSpace=lp(64,-2);
-            statusSpace.leftMargin=dp(8);
-            statusSpace.gravity=Gravity.CENTER_VERTICAL;
-            view.addView(status,statusSpace);
-
-            selector=new CheckBox(MainActivity.this);
-            selector.setButtonTintList(ColorStateList.valueOf(GREEN));
-            selector.setClickable(false);
-            selector.setFocusable(false);
-            selector.setVisibility(View.GONE);
-            selector.setTag("feed-card-check");
-            LinearLayout.LayoutParams checkLp=lp(-2,-2); checkLp.leftMargin=dp(6);
-            view.addView(selector,checkLp);
-
-            view.setFocusable(true);
-            view.setOnClickListener(v->{
-                if(batchSelectMode) {
-                    String id=this.entry.lessonId();
-                    if(id.isEmpty()) { toast("仅支持批量导出课堂记录中的课件"); return; }
-                    if(!batchSelectedLessons.remove(id)) batchSelectedLessons.add(id);
-                    bindFeed();
-                } else {
-                    openActivity(this.entry);
-                }
-            });
-            bind(entry);
-        }
-
-        void bind(ActivityFeed.Entry entry) {
-            this.entry=entry;
-            boolean classroom=!entry.lessonId().isEmpty();
-            boolean selected=batchSelectMode&&classroom&&batchSelectedLessons.contains(entry.lessonId());
-            selector.setVisibility(batchSelectMode&&classroom?View.VISIBLE:View.GONE);
-            selector.setChecked(selected);
-            view.setAlpha(batchSelectMode&&!classroom?0.45f:1f);
-            view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x142c5846),bg(selected?PALE:WHITE,16,selected?0:LINE),bg(WHITE,16,0)));
-            LessonReport report=classroom?reports.get(entry.lessonId()):null;
-            setLabel(course,entry.course());
-            setLabel(title,entry.title());
-            title.setVisibility(entry.course().equals(entry.title())?View.GONE:View.VISIBLE);
-            String stamp=time(report!=null&&report.start()>0?report.start():entry.created());
-            String teacher=ActivityFeed.label(entry.raw,"teacher","");
-            setLabel(metadata,entry.kind()+" · "+stamp+(teacher.isEmpty()?"":" · "+teacher));
-            status.setVisibility(classroom?View.VISIBLE:View.GONE);
-            String label=classroom?activityAttendance(entry.lessonId(),report):"";
-            signedIcon.setVisibility("已签到".equals(label)?View.VISIBLE:View.GONE);
-            absentIcon.setVisibility("缺勤".equals(label)?View.VISIBLE:View.GONE);
-            pendingIcon.setVisibility("待确认".equals(label)?View.VISIBLE:View.GONE);
-            setLabel(attendance,label);
-            attendance.setTextColor(attendanceColor(label));
-        }
-    }
     private void bindFeed() {
         if(feedRows==null) return;
         setLabel(feedRefresh,loadingActivities?"刷新中…":"刷新动态");
@@ -738,8 +785,8 @@ public class MainActivity extends Activity {
         }
         java.util.Set<String> keys=new java.util.LinkedHashSet<>(); int position=0;
         for(ActivityFeed.Entry entry:displayed) {
-            String key=feedKey(entry); keys.add(key); FeedCard card=feedCards.get(key);
-            if(card==null) { card=new FeedCard(entry); feedCards.put(key,card); } else card.bind(entry);
+            String key=feedKey(entry); keys.add(key); FeedViewRenderer.FeedCard card=feedCards.get(key);
+            if(card==null) { card=new FeedViewRenderer.FeedCard(feedCardHost,entry); feedCards.put(key,card); } else card.bind(entry);
             if(feedRows.indexOfChild(card.view)!=position) {
                 if(card.view.getParent()==feedRows) feedRows.removeView(card.view);
                 LinearLayout.LayoutParams params=lp(-1,-2); params.bottomMargin=dp(8); feedRows.addView(card.view,position,params);
@@ -909,75 +956,9 @@ public class MainActivity extends Activity {
             if(selectedActivity!=null&&id.equals(selectedActivity.lessonId())) { loadingReport=false; waitingActivityReport=null; if(tab==1&&dynamicView==DETAIL) { toast(error(e)); render(); } } });
     }
     private void activityDetailPage() {
-        backLink("返回动态",this::showFeed);
-        ActivityFeed.Entry entry=selectedActivity; LessonReport report=selectedReport; JSONObject info=report==null?null:report.info;
-        String course=ActivityFeed.label(info,"courseName",entry.course()),lesson=ActivityFeed.label(info,"lessonName",entry.title());
-        body.addView(text(course,24,INK,true));
-        if(!lesson.trim().isEmpty()&&!lesson.equals(course)) { gap(body,6); body.addView(text(lesson,13,MUTED,false)); }
-        gap(body,16);
-        section("课堂信息",loadingReport?"更新中…":"刷新记录",() -> { if(!loadingReport) loadActivityReport(true); });
-        LinearLayout details=compactCard(); detailLine(details,"任课教师",ActivityFeed.label(info,"teacherName",entry.teacher())); detailLine(details,"上课时间",report!=null&&report.start()>0?time(report.start()):"尚未取得课堂时间"); detailLine(details,"下课时间",report!=null&&report.end()>0?time(report.end()):"未提供");
-        if(report!=null&&report.infoError!=null) details.addView(text("课堂信息暂未更新："+report.infoError,11,MUTED,false)); addCard(details);
-        attendanceCard(entry.lessonId(),report);
-        if(report!=null&&report.ended()) {
-            body.addView(button("查看课堂习题",false,this::openHistoryExercises));
-            gap(body,12);
-        }
-        CourseCatalog.Entry live=liveActivityEntry(entry); if(live!=null) { body.addView(button("进入实时课堂",true,() -> confirmCheckin(live))); gap(body,10); }
-        section("课堂课件",null,null); JSONArray decks=report==null?new JSONArray():report.presentations();
-        if(decks.length()==0) emptyCard(loadingReport?"正在读取课件信息":"暂未取得可查看的课件",loadingReport?"正在获取这堂课的课堂报告。":"可刷新记录；部分课堂可能没有展示课件。",loadingReport?null:"刷新记录",() -> loadActivityReport(true));
-        for(int i=0;i<decks.length();i++) {
-            JSONObject summary=decks.optJSONObject(i); if(summary==null) continue; LinearLayout deck=card(); deck.addView(text(ActivityFeed.label(summary,"title","课堂课件"),17,INK,true)); gap(deck,10); deck.addView(text(summary.optInt("totalCount",0)+" 页",12,MUTED,false)); gap(deck,18);
-            Button open=button(loadingHistory&&historySummary==summary?"正在加载课件…":"查看原版课件",true,() -> loadHistoryPresentation(summary)); open.setEnabled(!loadingHistory); deck.addView(open); addCard(deck);
-        }
-        if(historyError!=null) { body.addView(text("课件加载失败："+historyError,12,0xffa35445,false)); gap(body,16); }
+        FeedViewRenderer.renderDetailPage(feedDetailHost,body,selectedActivity,selectedReport,loadingReport,loadingHistory,historySummary,historyError);
     }
-
     private void openHistoryExercises() { historyExerciseController.open(selectedActivity,selectedReport,historyRevision); }
-
-    private String activityAttendance(String lessonId,LessonReport report) {
-        if(catalog!=null&&(report==null||!report.ended())){
-            for(CourseCatalog.Entry course:catalog.entries(false)){
-                if(course.live!=null&&lessonId.equals(course.live.optString("lessonId")))return "待确认";
-            }
-        }
-        return report==null?"查询中":report.attendanceLabel();
-    }
-
-    private static int attendanceColor(String status) {
-        if("已签到".equals(status))return GREEN;
-        return "缺勤".equals(status)?ATTENDANCE_WARNING:MUTED;
-    }
-
-    private void attendanceCard(String lessonId,LessonReport report) {
-        LinearLayout check=column(); check.setPadding(dp(16),dp(14),dp(16),dp(14)); check.setBackground(bg(WHITE,16,LINE));
-        LinearLayout top=row(); top.addView(text("签到记录",14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
-        String status=activityAttendance(lessonId,report);
-        boolean signed="已签到".equals(status),absent="缺勤".equals(status),pending="待确认".equals(status);
-        if(signed||absent||pending){
-            int color=attendanceColor(status);
-            LinearLayout badge=row();
-            badge.setPadding(dp(9),dp(4),dp(9),dp(4));
-            badge.setBackground(bg(signed?PALE:absent?0xfffaf0eb:BG,20,0));
-            badge.addView(Icon(this,signed?ATTENDANCE_CHECK:absent?ATTENDANCE_CROSS:ATTENDANCE_PENDING,color),lp(16,16));
-            TextView label=text(status,11,color,true);
-            LinearLayout.LayoutParams stamp=lp(-2,-2);
-            stamp.leftMargin=dp(4);
-            badge.addView(label,stamp);
-            top.addView(badge);
-        }else top.addView(pill(status,MUTED,BG));
-        check.addView(top);
-        if(signed) {
-            gap(check,10); TextView stamp=text(time(report.checkinTime()),13,INK,true); check.addView(stamp);
-            JSONObject attendance=report.attendance(); String method=ActivityFeed.label(attendance,"checkInName",""),channel=ActivityFeed.label(attendance,"checkInChannel","");
-            String meta=method.isEmpty()?channel:channel.isEmpty()?method:method+" · "+channel;
-            if(!meta.isEmpty()) { gap(check,6); check.addView(text(meta,11,MUTED,false)); }
-        } else if(report!=null&&report.detailError!=null) { gap(check,8); check.addView(text(report.detailError,11,MUTED,false)); }
-        addCard(check);
-    }
-    private void detailLine(LinearLayout parent,String label,String value) {
-        LinearLayout row=row(); row.setGravity(Gravity.TOP); TextView key=text(label,12,MUTED,false); row.addView(key,lp(76,-2)); TextView v=text(value,13,INK,false); row.addView(v,new LinearLayout.LayoutParams(0,-2,1)); if(parent.getChildCount()>0) gap(parent,8); parent.addView(row);
-    }
     private void loadHistoryPresentation(JSONObject summary) { loadHistoryPresentation(summary,false); }
     private void loadHistoryPresentation(JSONObject summary,boolean refresh) {
         if(selectedActivity==null||loadingHistory) return; RainApi owner=api; String id=selectedActivity.lessonId(),key=id+"|"+summary.optString("presentationId",""); int revision=++historyRevision; historySummary=summary; historyError=null;
@@ -988,28 +969,7 @@ public class MainActivity extends Activity {
             if(revision!=historyRevision||selectedActivity==null||!id.equals(selectedActivity.lessonId())) return; loadingHistory=false; if(p.optString("title","").isEmpty()) { try { p.put("title",ActivityFeed.label(summary,"title","课堂课件")); } catch(Exception ignored) {} } historyPresentation=p; historyDecks.put(key,p); deckAt.put(key,System.currentTimeMillis()); persistActivities(); historyPage=0; dynamicView=HISTORY_READER; if(tab==1) render();
         },e -> { if(revision!=historyRevision) return; loadingHistory=false; historyError=error(e); if(tab==1) render(); });
     }
-    private void readerPage() {
-        boolean historical=dynamicView==HISTORY_READER; JSONObject shown=readerPresentation();
-        body.addView(text("课堂课件",24,INK,true)); String course=historical&&selectedActivity!=null?selectedActivity.course():hasLesson()?currentCourse:"";
-        if(!course.trim().isEmpty()) { gap(body,6); body.addView(text(course,13,MUTED,false)); } gap(body,16);
-        if(!historical&&!hasLesson()) { emptyCard("下一页知识，等你开启","先选择正在上课的课程，确认签到入课。","查看我的课堂",() -> { tab=0; render(); }); return; }
-        if(!historical) { LinearLayout connect=row(); connectionLabel=text(connection,11,MUTED,false); connect.addView(connectionLabel,new LinearLayout.LayoutParams(0,-2,1)); TextView reconnect=text("重新连接",12,GREEN,true); reconnect.setPadding(dp(12),dp(12),0,dp(12)); reconnect.setMinHeight(dp(44)); reconnect.setOnClickListener(v -> connectClass()); connect.addView(reconnect); body.addView(connect); gap(body,8); }
-        LinearLayout reader=card();
-        reader.addView(text(shown==null?"等待老师展示课件":shown.optString("title","未命名课件"),18,INK,true)); gap(reader,16);
-        LinearLayout opts=row(); follow=null; if(!historical) { follow=new CheckBox(this); follow.setText("跟随教师翻页"); follow.setTextSize(12); follow.setTextColor(MUTED); follow.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN)); follow.setChecked(prefs.getBoolean("follow",true)); follow.setPadding(0,0,0,0); follow.setMinHeight(dp(44)); follow.setOnCheckedChangeListener((b,value) -> { prefs.edit().putBoolean("follow",value).apply(); if(value&&api!=null) { if(api.isClassroomConnected()) showPage(api.livePage()-1,false); else connectClass(); } }); opts.addView(follow,new LinearLayout.LayoutParams(0,dp(44),1)); } else { TextView count=text(shown==null?"原版课件":shown.optJSONArray("slides").length()+" 页 · 原版课件",11,MUTED,false); opts.addView(count,new LinearLayout.LayoutParams(0,-2,1)); }
-        TextView refresh=text("刷新课件",12,GREEN,true); refresh.setGravity(Gravity.CENTER); refresh.setMinHeight(dp(44)); refresh.setPadding(dp(12),0,0,0); refresh.setOnClickListener(v -> { if(historical) loadHistoryPresentation(historySummary,true); else fetchPresentation(true); }); opts.addView(refresh); reader.addView(opts); gap(reader,8);
-        FrameLayout imageFrame=new FrameLayout(this); imageFrame.setBackground(bg(PALE,12,0)); slideImage=new ImageView(this); slideImage.setScaleType(ImageView.ScaleType.FIT_CENTER); slideImage.setContentDescription("课件页面，点击全屏查看"); imageFrame.addView(slideImage,new FrameLayout.LayoutParams(-1,-1));
-        int available=Math.min(getResources().getDisplayMetrics().widthPixels,dp(720))-dp(80); reader.addView(imageFrame,lp(-1,Math.max(130,Math.round(available/getResources().getDisplayMetrics().density*9/16)))); slideImage.setOnClickListener(v -> fullscreen()); slideImage.setOnLongClickListener(v -> { imageOptions(); return true; });
-        if(shown==null) { TextView waiting=text("正在等待课件\n请确认老师已开始展示",12,MUTED,false); waiting.setGravity(Gravity.CENTER); imageFrame.addView(waiting,new FrameLayout.LayoutParams(-1,-1)); }
-        gap(reader,16); LinearLayout controls=row(); Button prev=button("上一页",false,() -> showPage(readerIndex()-1,true)),next=button("下一页",false,() -> showPage(readerIndex()+1,true)); controls.addView(prev,lp(78,42)); slideNumber=text("0 / 0",13,MUTED,true); slideNumber.setGravity(Gravity.CENTER); controls.addView(slideNumber,new LinearLayout.LayoutParams(0,dp(42),1)); controls.addView(next,lp(78,42)); reader.addView(controls); gap(reader,16);
-        HorizontalScrollView thumbs=new HorizontalScrollView(this); thumbs.setHorizontalScrollBarEnabled(false); thumbStrip=row(); thumbs.addView(thumbStrip); reader.addView(thumbs,lp(-1,42)); gap(reader,18);
-        gap(reader,16); reader.addView(button("下载课件",true,this::downloadOptions)); addCard(reader);
-        if(shown!=null) showPage(readerIndex(),false);
-        if(historical) { if(historyError!=null) body.addView(text(historyError,12,0xffa35445,false)); return; }
-        quizEntry=button("课堂答题",true,this::openClassroomQuiz); body.addView(quizEntry); updateQuizEntry(); gap(body,10);
-        body.addView(button("查看位置签到状态",false,this::checkLocation)); gap(body,16);
-        SyncSettings sync=syncSettings();if(sync!=null&&sync.available()){body.addView(new SyncControls(this,sync,SyncSettings.CHECKIN,()->{if(sync.enabled(SyncSettings.CHECKIN)&&hasLesson()&&!accountOperationBlocked())startOtherCheckins(api.lesson(),sync.selected(SyncSettings.CHECKIN));}));gap(body,10);}
-    }
+    private void readerPage() { slideReaderController.renderReaderPage(body); }
     private void updateQuizEntry() { if(quizEntry!=null) quizEntry.setText(lessonQuiz==null||lessonQuiz.all().isEmpty()?"课堂答题":"课堂答题（"+lessonQuiz.all().size()+"）"); }
     private LessonQuiz ensureQuiz() {
         if(api==null||api.lesson()==null) return null;
@@ -1019,24 +979,42 @@ public class MainActivity extends Activity {
     private java.util.function.Consumer<List<Uri>> pendingQuizImages;
     private static final int PICK_QUIZ_IMAGES=3971;
     private void pickQuizImages(java.util.function.Consumer<List<Uri>> done){pendingQuizImages=done;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.setType("image/*");pick.addCategory(Intent.CATEGORY_OPENABLE);pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);try{startActivityForResult(pick,PICK_QUIZ_IMAGES);}catch(Exception e){pendingQuizImages=null;toast("未找到系统图片选择器");}}
-    private void cancelBackgroundAutoSubmits() { for(Runnable r:backgroundAutoSubmits.values()) ui.removeCallbacks(r); backgroundAutoSubmits.clear(); }
+    private boolean autoSubmitKeepAliveActive() {
+        if(isDestroyed()||isFinishing()||joining||classroomFinished||api==null||api.isClosed()||api.lesson()==null) return false;
+        if(!backgroundAutoSubmits.isEmpty()) return true;
+        return new AiSettings(this).preview().autoSubmit;
+    }
+    private void updateAutoSubmitKeepAlive(String detail) {
+        if(autoSubmitKeepAliveActive()) {
+            String text=detail!=null&&!detail.isEmpty()?detail:(!backgroundAutoSubmits.isEmpty()?"有 "+backgroundAutoSubmits.size()+" 道题目正在等待自动提交":connection);
+            AutoSubmitKeepAliveService.start(this,"课堂自动提交守护中",text);
+        } else {
+            AutoSubmitKeepAliveService.stop(this);
+        }
+    }
+    private void cancelBackgroundAutoSubmits() { for(Runnable r:backgroundAutoSubmits.values()) ui.removeCallbacks(r); backgroundAutoSubmits.clear(); AutoSubmitKeepAliveService.releaseWakeLock(); }
     private void scheduleBackgroundAutoSubmit(LessonQuiz quiz) {
-        if(quiz==null||!foreground||api==null||api.isClosed()||isDestroyed()||isFinishing()) return;
+        if(quiz==null||api==null||api.isClosed()||isDestroyed()||isFinishing()) return;
+        if(foreground&&quizDialog!=null&&quizDialog.showing()) return;
         AiSettings.Preview ai=new AiSettings(this).preview();
         if(!ai.autoSubmit) return;
         RainApi owner=api; int epoch=accountEpoch;
+        long maxDelayMs=-1L;
+        String latestNotice=null;
         for(LessonQuiz.Question q:quiz.all()){
             if(!q.opened||q.submitted||q.sending||q.imageBusy||quiz.expired(q)||q.autoSubmitCancelledRound==q.round||!quiz.canPrepare(q)) continue;
             String key=q.id+"|"+q.round;
             if(backgroundAutoSubmits.containsKey(key)) continue;
             long delayMs=AiSettings.computeAutoSubmitDelayMs(ai.autoSubmitMode,ai.autoSubmitSeconds,ai.autoSubmitPercent,q.limitMs,quiz.remainingMs(q));
             long sec=(delayMs+999)/1000;
-            toast(sec>0?"题目已开放，将在 "+sec+" 秒后自动提交":"题目已开放，正在自动提交");
+            latestNotice=sec>0?"题目已开放，将在 "+sec+" 秒后自动提交":"题目已开放，正在自动提交";
+            if(foreground) toast(latestNotice);
+            maxDelayMs=Math.max(maxDelayMs,delayMs);
             Runnable task=()->{
                 backgroundAutoSubmits.remove(key);
-                if(isDestroyed()||isFinishing()||api!=owner||owner.isClosed()||epoch!=accountEpoch||lessonQuiz!=quiz) return;
-                if(quizDialog!=null&&quizDialog.showing()) return;
-                if(!q.opened||q.submitted||q.sending||q.imageBusy||quiz.expired(q)||q.autoSubmitCancelledRound==q.round) return;
+                if(isDestroyed()||isFinishing()||api!=owner||owner.isClosed()||epoch!=accountEpoch||lessonQuiz!=quiz) { if(backgroundAutoSubmits.isEmpty()) AutoSubmitKeepAliveService.releaseWakeLock(); return; }
+                if(foreground&&quizDialog!=null&&quizDialog.showing()) { if(backgroundAutoSubmits.isEmpty()) AutoSubmitKeepAliveService.releaseWakeLock(); return; }
+                if(!q.opened||q.submitted||q.sending||q.imageBusy||quiz.expired(q)||q.autoSubmitCancelledRound==q.round) { if(backgroundAutoSubmits.isEmpty()) AutoSubmitKeepAliveService.releaseWakeLock(); return; }
                 try{
                     LessonQuiz.Submission sub=quiz.prepare(q);
                     quiz.begin(sub);
@@ -1044,15 +1022,29 @@ public class MainActivity extends Activity {
                         String failure=null;
                         try{ owner.submitAnswer(sub); }catch(Exception ex){ failure=error(ex); }
                         String err=failure;
-                        ui.post(()->{ quiz.complete(sub,err); if(!isDestroyed()&&epoch==accountEpoch&&lessonQuiz==quiz){ updateQuizEntry(); if(quizDialog!=null) quizDialog.changed(); toast(err==null?"已自动提交课堂答案":"自动提交失败："+err); } });
+                        ui.post(()->{
+                            quiz.complete(sub,err);
+                            String statusMsg=err==null?"已自动提交课堂答案":"自动提交失败："+err;
+                            if(backgroundAutoSubmits.isEmpty()) AutoSubmitKeepAliveService.releaseWakeLock();
+                            if(!isDestroyed()&&epoch==accountEpoch&&lessonQuiz==quiz){
+                                updateQuizEntry();
+                                if(quizDialog!=null) quizDialog.changed();
+                                if(foreground) toast(statusMsg);
+                                updateAutoSubmitKeepAlive(statusMsg);
+                            }
+                        });
                     });
-                }catch(Exception ignored){}
+                }catch(Exception ignored){ if(backgroundAutoSubmits.isEmpty()) AutoSubmitKeepAliveService.releaseWakeLock(); }
             };
             backgroundAutoSubmits.put(key,task);
             ui.postDelayed(task,delayMs);
         }
+        if(maxDelayMs>=0) {
+            AutoSubmitKeepAliveService.startWithWakeLock(this,"课堂自动提交守护中",latestNotice,maxDelayMs);
+            updateClassroomRetry();
+        }
     }
-    private void closeQuiz() {cancelBackgroundAutoSubmits(); pendingQuizImages=null; if(quizDialog!=null) quizDialog.close(); quizDialog=null; }
+    private void closeQuiz() { cancelBackgroundAutoSubmits(); AutoSubmitKeepAliveService.stop(this); pendingQuizImages=null; if(quizDialog!=null) quizDialog.close(); quizDialog=null; }
     private void openClassroomQuiz() {
         if(!hasLesson()) { toast("请先进入课堂"); return; } if(quizDialog!=null&&quizDialog.showing()) return; cancelBackgroundAutoSubmits();
         RainApi owner=api; int epoch=accountEpoch; LessonQuiz quiz=ensureQuiz(); if(quiz==null) return;
@@ -1061,22 +1053,22 @@ public class MainActivity extends Activity {
         String initial=""; JSONArray slides=presentation==null?null:presentation.optJSONArray("slides"); JSONObject slide=slides==null?null:slides.optJSONObject(page); if(slide!=null) initial=LessonQuiz.id(slide.optJSONObject("problem"),"problemId");
         quizDialog=new ClassroomQuizDialog(this,owner,quiz,workers,()->!isDestroyed()&&!isFinishing()&&api==owner&&!owner.isClosed()&&accountEpoch==epoch&&lessonQuiz==quiz&&quiz.lesson.equals(owner.lesson())); quizDialog.setAiFactory(this::createAiClient);quizDialog.setImagePicker(this::pickQuizImages); quizDialog.setOtherAccounts(new MultiAccountAnswers(accounts,prefs.getInt("service",0),AccountStore.key(prefs.getInt("service",0),user.optString("user_id")),this::createSavedAccountClient)); quizDialog.show(initial);
     }
-    private boolean classroomRetryEligible() { return foreground&&!isDestroyed()&&!isFinishing()&&tab==1&&dynamicView==LIVE_READER&&!joining&&!classroomFinished&&api!=null&&!api.isClosed()&&api.lesson()!=null; }
+    private boolean classroomRetryEligible() { return !isDestroyed()&&!isFinishing()&&!joining&&!classroomFinished&&api!=null&&!api.isClosed()&&api.lesson()!=null&&((foreground&&tab==1&&dynamicView==LIVE_READER)||autoSubmitKeepAliveActive()); }
     private void stopClassroomRetry() { ui.removeCallbacks(classroomRetry); classroomRetryScheduled=false; }
     private void updateClassroomRetry() { if(!classroomRetryEligible()) { stopClassroomRetry(); return; } if(!classroomRetryScheduled) { classroomRetryScheduled=true; ui.postDelayed(classroomRetry,5000); } }
     private final Runnable classroomRetry=()-> { classroomRetryScheduled=false; if(!classroomRetryEligible()) return; if(!locationSubmitting&&!api.isClassroomConnected()&&!api.isClassroomConnecting()) connectClass(); updateClassroomRetry(); };
     protected AiClient createAiClient(AiConfig config,String userAgent) { return new AiClient(config,userAgent); }
-    private void openAiSettings() { if(aiSettingsDialog!=null) aiSettingsDialog.close(); aiSettingsDialog=new AiSettingsDialog(this,new AiSettings(this),workers,()->{ if(tab==2&&!isDestroyed()) render(); }); aiSettingsDialog.show(); }
+    private void openAiSettings() { if(aiSettingsDialog!=null) aiSettingsDialog.close(); aiSettingsDialog=new AiSettingsDialog(this,new AiSettings(this),workers,()->{ if(!isDestroyed()) { updateClassroomRetry(); updateAutoSubmitKeepAlive(null); if(tab==2) render(); } }); aiSettingsDialog.show(); }
     private void connectClass() {
         if(api==null||api.isClosed()||api.lesson()==null||api.isClassroomConnecting()||classroomFinished) return; RainApi a=api; int epoch=accountEpoch,lesson=lessonEpoch,attempt=++classroomConnectionRevision;
         connection="正在连接课堂…"; if(connectionLabel!=null&&tab==1&&dynamicView==LIVE_READER) connectionLabel.setText(connection);
         try { a.connect(e -> ui.post(() -> {
             if(isDestroyed()||epoch!=accountEpoch||api!=a||lesson!=lessonEpoch||attempt!=classroomConnectionRevision||joining) return;
             String op=e.optString("op");
-            LessonQuiz quiz=ensureQuiz(); if(quiz!=null) { boolean changed=quiz.ingest(e); updateQuizEntry(); if(quizDialog!=null) quizDialog.changed(); if(changed&&(quizDialog==null||!quizDialog.showing())){ scheduleBackgroundAutoSubmit(quiz); if(op.equals("unlockproblem")&&backgroundAutoSubmits.isEmpty()) toast("老师已开放课堂题目，可在课堂答题中作答"); } }
+            LessonQuiz quiz=ensureQuiz(); if(quiz!=null) { boolean changed=quiz.ingest(e); updateQuizEntry(); if(quizDialog!=null) quizDialog.changed(); if(changed&&(!foreground||quizDialog==null||!quizDialog.showing())){ scheduleBackgroundAutoSubmit(quiz); if(op.equals("unlockproblem")&&backgroundAutoSubmits.isEmpty()&&foreground) toast("老师已开放课堂题目，可在课堂答题中作答"); } }
             if(op.equals("connection")) { String state=e.optString("state"); connection=state.equals("credentials-expired")?"课堂凭证已失效，请返回首页重新进入":state.equals("connected")?"●  课堂已连接":state.equals("closed")?"连接已断开，将每 5 秒重试":"连接失败，将每 5 秒重试"; }
             else connection=e.optBoolean("finished")?"本次课堂已结束 · 课件仍可阅读":"●  课堂已连接 · 实时更新中";
-            if(e.optBoolean("finished")) classroomFinished=true; updateClassroomRetry();
+            if(e.optBoolean("finished")) classroomFinished=true; updateClassroomRetry(); updateAutoSubmitKeepAlive(connection);
             if(connectionLabel!=null&&tab==1&&dynamicView==LIVE_READER) connectionLabel.setText(connection);
             String id=e.optString("presentationId");
             if(!id.isEmpty()&&(presentation==null||!id.equals(presentation.optString("id"))||op.equals("showpresentation"))) fetchPresentation(false);
@@ -1091,32 +1083,14 @@ public class MainActivity extends Activity {
         work(a::fetchPresentation,p -> {
             if(revision!=lessonEpoch) return; fetchingPpt=false; if(!lesson.equals(a.lesson())) return;
             if(!p.optString("id").equals(a.presentation())) { fetchPresentation(false); return; }
-            boolean changed=presentation==null||!presentation.optString("id").equals(p.optString("id")); presentation=p; LessonQuiz quiz=ensureQuiz(); if(quiz!=null) quiz.deck(p.optString("id"),p); if(quizDialog!=null) quizDialog.changed(); bitmaps.evictAll();
+            boolean changed=presentation==null||!presentation.optString("id").equals(p.optString("id")); presentation=p; LessonQuiz quiz=ensureQuiz(); if(quiz!=null) quiz.deck(p.optString("id"),p); if(quizDialog!=null) quizDialog.changed(); bitmaps.evictAll(); if(slideReaderController!=null) slideReaderController.clearPrefetching();
             if(changed&&prefs.getBoolean("follow",true)) page=a.livePage()-1;
             if(tab==1&&dynamicView==LIVE_READER) render(); if(notify) toast("课件已刷新");
         },e -> { if(revision!=lessonEpoch) return; fetchingPpt=false; if(notify) toast(error(e)); else { connection=error(e); if(connectionLabel!=null&&tab==1&&dynamicView==LIVE_READER) connectionLabel.setText(connection); } });
     }
-    private void showPage(int target,boolean manual) {
-        JSONObject displayed=readerPresentation(); JSONArray slides=displayed==null?null:displayed.optJSONArray("slides"); if(slides==null||slides.length()==0) return;
-        int index=Math.max(0,Math.min(target,slides.length()-1)); if(dynamicView==HISTORY_READER) historyPage=index; else page=index; if(manual&&dynamicView!=HISTORY_READER) { prefs.edit().putBoolean("follow",false).apply(); if(follow!=null) follow.setChecked(false); }
-        if(slideNumber!=null) slideNumber.setText(getString(R.string.page_number,index+1,slides.length()));
-        if(thumbStrip!=null) { thumbStrip.removeAllViews(); for(int i=0;i<slides.length();i++) { final int destination=i; TextView t=text(String.valueOf(i+1),12,i==index?WHITE:GREEN,true); t.setGravity(Gravity.CENTER); t.setBackground(bg(i==index?GREEN:PALE,9,0)); LinearLayout.LayoutParams p=lp(40,38); p.setMargins(0,0,dp(8),0); thumbStrip.addView(t,p); t.setOnClickListener(v -> showPage(destination,true)); } }
-        int epoch=++imageEpoch,account=accountEpoch; JSONObject p=displayed,s=slides.optJSONObject(index); String key=p.optString("id")+":"+p.optString("version")+":"+index;
-        Bitmap cached=bitmaps.get(key); if(cached!=null) { displayBitmap(cached); return; } if(slideImage!=null) slideImage.setImageDrawable(null); if(fullImage!=null) fullImage.setImageDrawable(null);
-        RainApi a=api;
-        workers.execute(() -> { try { Bitmap bmp=SlideExporter.decode(a.slideImage(s),2048); ui.post(() -> { if(isDestroyed()||account!=accountEpoch) return; bitmaps.put(key,bmp); if(epoch==imageEpoch) displayBitmap(bmp); }); } catch(Exception e) { ui.post(() -> { if(!isDestroyed()&&epoch==imageEpoch) toast("本页图片加载失败："+error(e)); }); } });
-    }
-    private void displayBitmap(Bitmap bmp) { if(slideImage!=null&&tab==1) slideImage.setImageBitmap(bmp); if(fullImage!=null&&fullDialog!=null&&fullDialog.isShowing()) fullImage.setImageBitmap(bmp); }
-    private void fullscreen() {
-        if(readerPresentation()==null||(fullDialog!=null&&fullDialog.isShowing())) return;
-        fullDialog=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar_Fullscreen); LinearLayout screen=column(); screen.setBackgroundColor(0xff192a21); fullImage=new ZoomImageView(this); fullImage.setOnPageSwipeListener(this::swipePage); fullImage.setOnLongClickListener(v -> { imageOptions(); return true; }); if(slideImage!=null) fullImage.setImageDrawable(slideImage.getDrawable()); screen.addView(fullImage,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout controls=row(); controls.setPadding(dp(16),dp(12),dp(16),dp(12)); Button previous=button("上一页",false,() -> showPage(readerIndex()-1,true)),close=button("关闭全屏",false,() -> fullDialog.dismiss()),next=button("下一页",false,() -> showPage(readerIndex()+1,true));
-        for(Button b:new Button[]{previous,close,next}) { LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(46),1); p.setMargins(dp(4),0,dp(4),0); controls.addView(b,p); } screen.addView(controls); fullDialog.setContentView(screen); final Dialog viewer=fullDialog; final ZoomImageView image=fullImage; viewer.setOnDismissListener(d -> { image.setImageDrawable(null); if(fullDialog==viewer) { fullImage=null; fullDialog=null; } }); viewer.show();
-    }
-    private void swipePage(int direction) {
-        JSONObject shown=readerPresentation(); JSONArray slides=shown==null?null:shown.optJSONArray("slides"); int next=readerIndex()+direction;
-        if(slides!=null&&next>=0&&next<slides.length()) showPage(next,true);
-    }
+    private void showPage(int target,boolean manual) { slideReaderController.showPage(target,manual); }
+    private void fullscreen() { slideReaderController.openFullscreen(); }
+    private void swipePage(int direction) { slideReaderController.swipePage(direction); }
     private String accountInitial() { String name=user==null?"雨":user.optString("name","同学"); return name.isEmpty()?"同":name.substring(0,1); }
     private void accountSection(String title) { body.addView(text(title,16,INK,true)); gap(body,8); }
     private void addAccountCard(LinearLayout card) { body.addView(card,lp(-1,-2)); gap(body,12); }
@@ -1150,103 +1124,14 @@ public class MainActivity extends Activity {
     private RainApi createSavedAccountClient(AccountStore.Account account) throws Exception {
         AccountStore.Account latest=accounts.get(account.key); if(latest==null) throw new RainApi.Failure("该账号已移除，请重新选择",409); LoginCookies.Memory cookies=new LoginCookies.Memory(); cookies.write(latest.cookies); return configureApi(createLoginClient(latest.service,cookies));
     }
-    private TextView accountAction(String label,Runnable action) {
-        TextView view=text(label,12,GREEN,true); view.setGravity(Gravity.CENTER); view.setMinHeight(dp(44)); view.setPadding(dp(8),0,dp(8),0); view.setFocusable(true); view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x142c5846),bg(PALE,10,0),bg(WHITE,10,0))); view.setOnClickListener(v -> action.run()); return view;
-    }
-    private void removeSavedAccount(AccountStore.Account account,boolean current) {
-        if(current) { logout(); return; } UiKit.Sheet confirm=createSheet("移除保存的账号？",account.name+" · "+RainApi.SERVICES[account.service]); confirm.panel.addView(button("确认移除",true,() -> { try { accounts.remove(account.key); confirm.dialog.dismiss(); openAccountManager(); } catch(Exception e) { toast("无法移除账号，请重试"); } }));  showSheet(confirm);
-    }
-    private void openAccountManager() {
-        if(accountOperationBlocked()) { toast("请先完成当前任务"); return; }
-        List<AccountStore.Account> saved=accounts.list(); UiKit.Sheet sheet=createSheet("账号管理","已保存 "+saved.size()+" 个账号");
-        if(saved.isEmpty()) { sheet.panel.addView(text("添加账号后，可在这里切换登录。",13,MUTED,false)); gap(sheet.panel,16); }
-        for(AccountStore.Account account:saved) {
-            boolean current=user!=null&&account.key.equals(AccountStore.key(prefs.getInt("service",0),user.optString("user_id")));
-            LinearLayout item=row(); item.setPadding(dp(12),dp(10),dp(10),dp(10)); item.setBackground(bg(WHITE,14,LINE));
-            String initial=account.name.isEmpty()?"雨":account.name.substring(0,1); TextView avatar=text(initial,15,GREEN,true); avatar.setGravity(Gravity.CENTER); avatar.setBackground(bg(PALE,12,0)); LinearLayout.LayoutParams avatarParams=lp(32,32); avatarParams.rightMargin=dp(10); item.addView(avatar,avatarParams);
-            LinearLayout names=column(),title=row(); TextView name=text(account.name,14,INK,true); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END); title.addView(name,new LinearLayout.LayoutParams(0,-2,1)); names.addView(title); gap(names,5); TextView server=text(RainApi.SERVICES[account.service],11,MUTED,false); server.setSingleLine(true); names.addView(server); LinearLayout.LayoutParams namesParams=new LinearLayout.LayoutParams(0,-2,1); namesParams.rightMargin=dp(8); item.addView(names,namesParams);
-            TextView change=accountAction(current?"当前":"切换",() -> { if(!current) { sheet.dialog.dismiss(); switchSavedAccount(account.key); } }); if(current) { change.setOnClickListener(null); change.setClickable(false); change.setFocusable(false); } item.addView(change,lp(48,44));
-            TextView remove=accountAction("移除",() -> { sheet.dialog.dismiss(); removeSavedAccount(account,current); }); remove.setTextColor(MUTED); LinearLayout.LayoutParams removeParams=lp(48,44); removeParams.leftMargin=dp(6); item.addView(remove,removeParams); sheet.panel.addView(item); gap(sheet.panel,8);
-        }
-        gap(sheet.panel,6); LinearLayout footer=row(); footer.addView(button("添加账号",true,() -> { sheet.dialog.dismiss(); beginAddAccount(); }),new LinearLayout.LayoutParams(0,dp(46),1)); sheet.panel.addView(footer); showSheet(sheet);
-    }
-    private void beginAddAccount() {
-        if(accountOperationBlocked()) { toast("请先完成当前任务"); return; }
-        try { if(user!=null&&api!=null&&!api.isClosed()) { String old=accounts.remember(prefs.getInt("service",0),user,api.cookieSnapshot()); accounts.active(old); addingAccountFrom=old; resetAccount(false); } openLogin(); } catch(Exception e) { toast("无法保存当前账号，请稍后重试"); }
-    }
-    private void maybeRestoreAddedAccount() {
-        ui.post(() -> { if(addingAccountFrom!=null&&user==null&&loginDialog==null&&cookieDialog==null&&!switchingAccount&&!isDestroyed()&&!isFinishing()) { String key=addingAccountFrom; addingAccountFrom=null; switchSavedAccount(key); } });
-    }
-    private void switchSavedAccount(String key) {
-        if(accountOperationBlocked()) { toast("请先完成当前任务"); return; }
-        AccountStore.Account saved=accounts.get(key); if(saved==null) { toast("该账号已移除"); return; }
-        if(user!=null&&key.equals(AccountStore.key(prefs.getInt("service",0),user.optString("user_id")))) return;
-        RainApi candidate; try { candidate=createSavedAccountClient(saved); } catch(Exception e) { toast("无法读取账号，请重新添加"); return; }
-        switchingAccount=true; UiKit.Sheet sheet=createSheet("切换账号",saved.name+" · "+RainApi.SERVICES[saved.service]); TextView status=text("正在校验账号…",13,MUTED,false); sheet.panel.addView(status); gap(sheet.panel,18);  final boolean[] accepted={false},closed={false};
-        sheet.dialog.setOnDismissListener(d -> { closed[0]=true; switchingAccount=false; if(!accepted[0]) retire(candidate); }); showSheet(sheet);
-        work(() -> { JSONObject profile=candidate.profile(); if(!saved.uid.equals(profile.optString("user_id"))) throw new RainApi.Failure("账号身份已变更，请重新添加该账号",401); return profile; },profile -> {
-            if(closed[0]) { retire(candidate); return; } accepted[0]=true; prefs.edit().putInt("service",saved.service).apply(); resetAccount(false); retire(api);
-            try { candidate.configure(lessonCache.session()); candidate.promoteSession(vault.session()); loginSuccess(profile,candidate); }
-            catch(Exception e) { retire(candidate); toast("切换失败，请重新添加账号"); }
-        },e -> { retire(candidate); switchingAccount=false; if(!closed[0]) status.setText("切换失败："+error(e)); });
-    }
-    private void startOtherCheckins(String id,List<AccountStore.Account> selected) {
-        if(selected.isEmpty()||batchCheckin!=null||user==null) return;
-        int account=accountEpoch,service=prefs.getInt("service",0); String current=AccountStore.key(service,user.optString("user_id")); List<AccountStore.Account> targets=new ArrayList<>(); for(AccountStore.Account item:selected) if(item.service==service&&!item.key.equals(current)&&accounts.get(item.key)!=null) targets.add(item); if(targets.isEmpty()) return;
-        MultiAccountCheckin job=new MultiAccountCheckin(accounts,this::createSavedAccountClient); batchCheckin=job;
-        SyncSettings feedback=syncSettings();boolean concurrent=feedback!=null&&feedback.concurrent();if(feedback!=null&&!feedback.resultCards()){
-            work(()->job.run(targets,service,id,null,concurrent,(item,state)->{}),results->{if(batchCheckin==job)batchCheckin=null;if(account==accountEpoch&&!job.cancelled())toast(SyncFeedback.summary("签到",results,result->result.success));job.close();},e->{if(batchCheckin==job)batchCheckin=null;if(account==accountEpoch&&!job.cancelled())toast("本次同步签到未完成，请核对签到记录");job.close();});return;
-        }
-        UiKit.Sheet sheet=createSheet("其他账号签到入课",concurrent?"正在并发处理所选账号，取消将中止未完成请求。":"取消将停止后续账号，已提交的签到不会撤销。"); java.util.Map<String,TextView> labels=new java.util.LinkedHashMap<>();
-        for(AccountStore.Account item:targets) { LinearLayout card=compactCard(); card.addView(text(item.name,15,INK,true)); gap(card,8); TextView state=text("等待处理",12,MUTED,false); card.addView(state); labels.put(item.key,state); sheet.panel.addView(card); gap(sheet.panel,10); }
-        View close=sheet.close; sheet.dialog.setOnDismissListener(d -> { job.close(); if(batchCheckin==job) batchCheckin=null; }); showSheet(sheet);
-        work(() -> job.run(targets,service,id,null,concurrent,(item,state) -> ui.post(() -> { if(account==accountEpoch&&sheet.dialog.isShowing()&&batchCheckin==job) labels.get(item.key).setText(state); })),results -> { if(batchCheckin==job) batchCheckin=null; if(sheet.dialog.isShowing()) close.setContentDescription("关闭其他账号签到入课"); },e -> { if(batchCheckin==job) batchCheckin=null; if(sheet.dialog.isShowing()) { close.setContentDescription("关闭其他账号签到入课"); toast("处理已停止，请查看各账号结果"); } });
-    }
-    private void openCookieSettings() {
-        if(cookieDialog!=null&&cookieDialog.isShowing()) return;
-        if(user==null||api==null||api.isClosed()) { toast("请先登录账号，再管理 Cookie"); return; }
-        UiKit.Sheet sheet=createSheet("管理 Cookie","当前账号的登录 Cookie，仅供查看和复制。"); cookieDialog=sheet.dialog;
-        sheet.panel.addView(pill(RainApi.SERVICES[prefs.getInt("service",0)],GREEN,PALE)); gap(sheet.panel,14);
-        android.widget.EditText input=loginField("当前 Cookie",false); input.setSingleLine(false); input.setMinLines(3); input.setMaxLines(6); input.setGravity(Gravity.TOP); input.setTextSize(12); input.setTypeface(Typeface.MONOSPACE); input.setKeyListener(null); input.setTextIsSelectable(true); input.setText(api.loginCookieHeader()); sheet.panel.addView(input,lp(-1,-2)); gap(sheet.panel,14);
-        TextView status=text("",12,MUTED,false); sheet.panel.addView(status); gap(sheet.panel,10);
-        sheet.panel.addView(button("复制 Cookie",true,() -> {
-            if(input.getText().length()==0) { status.setText("当前没有可复制的 Cookie"); return; }
-            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE); if(clipboard==null) { status.setText("无法访问剪贴板"); return; }
-            android.content.ClipData data=android.content.ClipData.newPlainText("雨课堂 Cookie",input.getText().toString()); if(android.os.Build.VERSION.SDK_INT>=33) { android.os.PersistableBundle extras=new android.os.PersistableBundle(); extras.putBoolean("android.content.extra.IS_SENSITIVE",true); data.getDescription().setExtras(extras); } clipboard.setPrimaryClip(data); status.setText("Cookie 已复制");
-        }));  sheet.dialog.setOnDismissListener(d -> { input.setText(""); if(cookieDialog==sheet.dialog) cookieDialog=null; }); showSheet(sheet);
-    }
-    private void openCookieLogin() {
-        if(cookieDialog!=null&&cookieDialog.isShowing()) return;
-        if(downloading||pendingFormat!=null||joining||checkingCredentials||checkingLocation||locationSubmitting) { toast("请先完成当前任务"); return; }
-        final int[] service={prefs.getInt("service",0)};
-        if(user!=null) { toast("请先在账号管理中添加账号，或退出当前账号"); return; }
-        UiKit.Sheet sheet=createSheet("Cookie 登录","选择雨课堂版本，粘贴 Cookie 后登录。"); cookieDialog=sheet.dialog;
-        Button server=button(RainApi.SERVICES[service[0]],false,() -> {}); server.setContentDescription("Cookie 登录服务器"); sheet.panel.addView(server); gap(sheet.panel,14);
-        android.widget.EditText input=loginField("Cookie 内容",false); input.setSingleLine(false); input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS); input.setMinLines(4); input.setMaxLines(7); input.setGravity(Gravity.TOP); input.setTypeface(Typeface.MONOSPACE); input.setTextSize(12); sheet.panel.addView(input,lp(-1,-2)); gap(sheet.panel,10);
-        TextView status=text("",12,MUTED,false); sheet.panel.addView(status); gap(sheet.panel,14);
-        Button use=button("使用 Cookie 登录",true,() -> {}); use.setTag("cookie-login-action"); sheet.panel.addView(use);
-        class CookieFlow {
-            boolean closed,busy,transferring; RainApi client; Dialog picker;
-            void load() { input.setText(""); status.setText(""); }
-            void enabled(boolean value) { busy=!value; input.setEnabled(value); server.setEnabled(value); use.setEnabled(value); }
-            String value() { try { return LoginCookies.normalize(input.getText().toString()); } catch(IllegalArgumentException e) { status.setText(e.getMessage()); return null; } }
-            void login() {
-                if(busy||closed) return; if(user!=null) { use.setVisibility(View.GONE); return; } String value=value(); if(value==null) return;
-                try { client=configureApi(createLoginClient(service[0],new LoginCookies.Memory())); client.importLoginCookies(value); }
-                catch(Exception e) { retire(client); status.setText("无法创建 Cookie 登录会话，请检查内容后重试"); return; }
-                RainApi candidate=client; int selected=service[0]; enabled(false); status.setText("正在校验 Cookie…");
-                work(() -> { JSONObject profile=candidate.profile(); if(!candidate.hasCookies()) throw new RainApi.Failure("Cookie 已失效，请重新获取后登录",401); return profile; },profile -> {
-                    if(closed||client!=candidate||!sheet.dialog.isShowing()) { retire(candidate); return; }
-                    transferring=true; prefs.edit().putInt("service",selected).apply(); resetAccount(false); retire(api);
-                    try { candidate.configure(lessonCache.session()); candidate.promoteSession(vault.session()); loginSuccess(profile,candidate); }
-                    catch(Exception e) { retire(candidate); toast("无法保存登录会话，请重试 Cookie 登录"); }
-                },e -> { retire(candidate); if(!closed&&sheet.dialog.isShowing()) { enabled(true); status.setText("Cookie 校验失败："+error(e)); } });
-            }
-            void close() { closed=true; if(picker!=null) picker.dismiss(); if(!transferring) retire(client); input.setText(""); if(cookieDialog==sheet.dialog) cookieDialog=null; maybeRestoreAddedAccount(); }
-        }
-        CookieFlow flow=new CookieFlow(); flow.load(); use.setOnClickListener(v -> flow.login()); server.setOnClickListener(v -> { if(flow.busy) return; flow.picker=chooseService(service[0],selected -> { if(flow.closed||selected==service[0]) return; service[0]=selected; server.setText(RainApi.SERVICES[selected]); flow.load(); }); });
-        sheet.dialog.setOnDismissListener(d -> flow.close()); showSheet(sheet); if(sheet.dialog.getWindow()!=null) sheet.dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-    }
+    private TextView accountAction(String label,Runnable action) { return UiKit.accountAction(this,label,action); }
+    private void openAccountManager() { accountManagerController.openAccountManager(); }
+    private void beginAddAccount() { accountManagerController.beginAddAccount(); }
+    private void maybeRestoreAddedAccount() { accountManagerController.maybeRestoreAddedAccount(() -> loginDialog==null&&cookieDialog==null); }
+    private void switchSavedAccount(String key) { accountManagerController.switchSavedAccount(key); }
+    private void startOtherCheckins(String id,List<AccountStore.Account> selected) { accountManagerController.startOtherCheckins(id,selected); }
+    private void openCookieSettings() { authController.openCookieSettings(); }
+    private void openCookieLogin() { authController.openCookieLogin(); }
     private void userAgentSettings() { settingsController.openUserAgentSettings(); }
     private void openCheckinSettings() { settingsController.openCheckinSettings(); }
     private void openDownloadSettings() { settingsController.openDownloadSettings(); }
@@ -1264,9 +1149,9 @@ public class MainActivity extends Activity {
     private void resetAccount() { resetAccount(true); }
     private void resetAccount(boolean explicitLogout) {
         scanningLesson=false; resolvingLessonScan=false; scanOwner=null;
-        if(batchCheckin!=null) { batchCheckin.close(); batchCheckin=null; }
+        if(accountManagerController!=null) accountManagerController.cancelBatchCheckin();
         if(dynamicCredentialLookup!=null) dynamicCredentialLookup.set(true);
-        if(explicitLogout) { addingAccountFrom=null; cookieSettings.clear(); try { if(user!=null) accounts.remove(AccountStore.key(prefs.getInt("service",0),user.optString("user_id"))); } catch(Exception e) { toast("无法移除保存账号，请在账号管理中重试"); } accounts.active(""); }
+        if(explicitLogout) { if(accountManagerController!=null) accountManagerController.clearAddingAccountFrom(); else addingAccountFrom=null; cookieSettings.clear(); try { if(user!=null) accounts.remove(AccountStore.key(prefs.getInt("service",0),user.optString("user_id"))); } catch(Exception e) { toast("无法移除保存账号，请在账号管理中重试"); } accounts.active(""); }
         if(cancelEntryLookup!=null) cancelEntryLookup.run();
         // Invalidate callbacks and persisted authentication before waiting for any background cleanup.
         if(aiSettingsDialog!=null) { aiSettingsDialog.close(); aiSettingsDialog=null; } stopClassroomRetry(); classroomFinished=false; classroomConnectionRevision++; closeQuiz(); lessonQuiz=null; accountEpoch++; loginEpoch++; lessonEpoch++; entryRevision++; checkingCredentials=false; busyCount=0;
@@ -1274,10 +1159,10 @@ public class MainActivity extends Activity {
         user=null; presentation=null; catalog=null; activityFeed=null; activityCourseFilter=""; activityTypeFilter=0; feedVisibleLimit=10; selectedActivity=null; selectedReport=null; historyPresentation=null; historySummary=null; reports.clear(); attendanceLoading.clear(); activityRevision++; reportTickets.clear(); historyRevision++; activityUpdated=0; activityError=null; historyError=null; dynamicView=FEED; loadingActivities=false; loadingReport=false; loadingHistory=false; loadingMore=false; pageError=null; activeDownload=null; courseError=null; courseUpdated=0; currentCourse=""; connection="等待课堂连接";
         fetchingPpt=false; joining=false; loadingCourses=false; locationSubmitting=false; downloading=false; onlyLive=false; page=0; tab=0;
         batchSelectMode=false; batchSelectedLessons.clear(); if(exportController!=null) exportController.cancelAndReset();
-        bitmaps.evictAll();
+        bitmaps.evictAll(); if(slideReaderController!=null) slideReaderController.clearPrefetching();
         cancelLocationFlow();
         for(Dialog dialog:new ArrayList<>(dialogs)) if(dialog.isShowing()) dialog.dismiss(); dialogs.clear();
-        if(fullDialog!=null) fullDialog.dismiss(); fullImage=null; slideImage=null; follow=null; thumbStrip=null; connectionLabel=null;
+        if(slideReaderController!=null) slideReaderController.resetViews();
         retire(previous);
         try { api=configureApi(new RainApi(prefs.getInt("service",0),vault.session())); } catch(Exception e) { toast("已退出，请重新打开登录窗口"); }
         render(); showLoading(); if(explicitLogout) toast("已退出登录"); showPendingUpdate();
@@ -1293,235 +1178,29 @@ public class MainActivity extends Activity {
         try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)); } catch(Exception e) { toast("无法打开链接，请安装浏览器后重试"); }
     }
 
-    private UpdateChecker updateChecker;
     private UpdateInfo pendingUpdate;
     private Dialog updateDialog;
     private boolean checkingUpdate,exitingForUpdate;
-    private final ExecutorService updateIo=Executors.newSingleThreadExecutor();
-    private final java.util.Set<Integer> dismissedUpdates=new java.util.HashSet<>();
     protected UpdateChecker createUpdateChecker() { return new UpdateChecker(); }
-    protected void checkForUpdates(boolean manual) {
-        if(checkingUpdate||exitingForUpdate||isDestroyed()||isFinishing()) return;
-        checkingUpdate=true; if(updateChecker==null) updateChecker=createUpdateChecker(); String ua=UserAgent.current(prefs); UpdateChecker checker=updateChecker;
-        updateIo.execute(() -> {
-            UpdateInfo value=null; Exception failure=null; try { value=checker.fetch(ua); } catch(Exception e) { failure=e; }
-            UpdateInfo info=value; Exception problem=failure;
-            ui.post(() -> {
-                if(isDestroyed()||isFinishing()||exitingForUpdate) return; checkingUpdate=false;
-                if(problem!=null) { exitAfterUpdateFailure(); return; }
-                if(updateDialog!=null) { updateDialog.dismiss(); updateDialog=null; }
-                pendingUpdate=info.newer(BuildConfig.VERSION_CODE)?info:null;
-                if(manual) dismissedUpdates.remove(info.versionCode); showPendingUpdate();
-            });
-        });
-    }
-    private void exitAfterUpdateFailure() {
-        if(exitingForUpdate||isFinishing()) return; exitingForUpdate=true; accountEpoch++; loginEpoch++; if(qrController!=null) qrController.close(); if(api!=null) api.cancel();
-        toast("无法获取更新信息，将打开项目主页并退出应用");
-        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(UpdateInfo.PROJECT_URL)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch(Exception e) { toast("无法打开项目主页，应用即将退出"); } finally { finishAndRemoveTask(); }
-    }
-    private void showPendingUpdate() {
-        if(pendingUpdate==null||isDestroyed()||isFinishing()||(updateDialog!=null&&updateDialog.isShowing())) return;
-        UpdateInfo info=pendingUpdate; boolean required=info.required(BuildConfig.VERSION_CODE); if(!required&&dismissedUpdates.contains(info.versionCode)) return;
-        UiKit.Sheet sheet=createSheet(required?"需要更新后继续使用":info.title,"新版本 "+info.versionName+" · 当前 "+BuildConfig.VERSION_NAME); updateDialog=sheet.dialog;
-        if(!info.description.isEmpty()) { sheet.panel.addView(text(info.description,13,INK,false)); gap(sheet.panel,18); }
-        Button disk=button("网盘更新",true,() -> openWeb(info.downloadUrl)); disk.setEnabled(!info.downloadUrl.isEmpty()); sheet.panel.addView(disk); gap(sheet.panel,10);
-        Button github=button("GitHub 更新",false,() -> openWeb(info.githubUrl)); github.setEnabled(!info.githubUrl.isEmpty()); sheet.panel.addView(github); gap(sheet.panel,10);
-        if(info.downloadUrl.isEmpty()&&info.githubUrl.isEmpty()) { sheet.panel.addView(text("更新链接暂未配置，请稍后重新检查。",12,MUTED,false)); gap(sheet.panel,10); }
-        sheet.panel.addView(button("重新检查",false,() -> checkForUpdates(true))); gap(sheet.panel,10);
-        if(required) sheet.panel.addView(button("退出应用",false,this::finishAndRemoveTask));
-        sheet.close.setVisibility(required?View.GONE:View.VISIBLE); sheet.dialog.setCancelable(!required); sheet.dialog.setCanceledOnTouchOutside(!required); sheet.dialog.setOnCancelListener(d -> dismissedUpdates.add(info.versionCode)); sheet.dialog.setOnDismissListener(d -> { if(updateDialog==sheet.dialog) updateDialog=null; }); showSheet(sheet); dialogs.remove(sheet.dialog);
-    }
-
-
-    private ImageButton cardHeader(LinearLayout panel,String title,Dialog dialog,int size) {
-        LinearLayout header=row(); header.setGravity(Gravity.TOP); TextView heading=text(title,size,INK,true); heading.setMinHeight(dp(44)); heading.setGravity(Gravity.CENTER_VERTICAL); header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        ImageButton close=CardDialog.closeButton(this,dialog,title); LinearLayout.LayoutParams params=lp(44,44); params.leftMargin=dp(10); header.addView(close,params); panel.addView(header,lp(-1,-2)); return close;
-    }
-    private UiKit.Sheet createSheet(String title,String description) {
-        return UiKit.createSheet(this,title,description,false);
-    }
-    private UiKit.Sheet createSheet(String title,String description,boolean centered) {
-        return UiKit.createSheet(this,title,description,centered);
-    }
-    private void showSheet(UiKit.Sheet sheet) {
-        showUiSheet(sheet);
-    }
-    private Dialog chooseService(int current,java.util.function.IntConsumer selected) {
-        UiKit.Sheet card=createSheet("选择雨课堂版本","请选择与你的官方账号一致的版本"); Dialog picker=card.dialog; LinearLayout sheet=card.panel;
-        String[] descriptions={"标准版课堂服务","荷塘版课堂服务","长江版课堂服务","黄河版课堂服务"};
-        for(int i=0;i<RainApi.SERVICES.length;i++) {
-            final int index=i; boolean active=i==current;
-            LinearLayout option=row(); option.setPadding(dp(16),dp(14),dp(16),dp(14)); option.setSelected(active); option.setFocusable(true);
-            option.setBackground(new RippleDrawable(ColorStateList.valueOf(0x142c5846),bg(active?PALE:WHITE,16,active?0:LINE),bg(WHITE,16,0)));
-            LinearLayout names=column(); names.addView(text(RainApi.SERVICES[i],15,active?GREEN:INK,true)); gap(names,7); names.addView(text(descriptions[i],11,MUTED,false)); option.addView(names,new LinearLayout.LayoutParams(0,-2,1));
-            option.addView(Icon(this,active?5:6,active?GREEN:0xffbdcbb6),lp(24,24));
-            option.setContentDescription(RainApi.SERVICES[i]+(active?"，已选择":""));
-            option.setOnClickListener(v -> { selected.accept(index); picker.dismiss(); });
-            option.setMinimumHeight(dp(72)); sheet.addView(option,lp(-1,-2)); gap(sheet,10);
-        }
-        showSheet(card);
-        return picker;
-    }
-    private void addLoginAlternatives(LinearLayout form,Button... choices) {
-        gap(form,16);
-        form.addView(text("使用其他方式登录",11,MUTED,false));
-        gap(form,8);
-        LinearLayout alternatives=row();
-        for(Button choice:choices) {
-            choice.setTextSize(11);
-            choice.setPadding(dp(5),0,dp(5),0);
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(44),1);
-            if(alternatives.getChildCount()>0) params.leftMargin=dp(6);
-            alternatives.addView(choice,params);
-        }
-        form.addView(alternatives);
-    }
-
-    private void openLogin() {
-        if(downloading||joining||batchCheckin!=null||switchingAccount) { toast("请先完成当前任务"); return; }
-        if(user!=null) { toast("请先退出当前账号"); return; }
-        if(loginDialog!=null&&loginDialog.isShowing()) return;
-        final Dialog dialog=new CardDialog(this,460); loginDialog=dialog;
-        ScrollView scroll=new ScrollView(this); LinearLayout form=column(); form.setPadding(dp(24),dp(28),dp(24),dp(18)); form.setBackground(bg(BG,26,0)); scroll.addView(form); dialog.setContentView(scroll);
-        cardHeader(form,"扫码连接课堂",dialog,23); gap(form,8); form.addView(text("使用微信扫描当前二维码，失效后会自动重新获取。",12,MUTED,false)); gap(form,18);
-        final int[] service={prefs.getInt("service",0)};
-        form.addView(text("雨课堂版本",12,MUTED,true)); gap(form,9);
-        Button servicePicker=button(RainApi.SERVICES[service[0]],false,() -> {}); servicePicker.setContentDescription("雨课堂版本："+RainApi.SERVICES[service[0]]+"，点击切换"); form.addView(servicePicker); gap(form,18);
-        FrameLayout qrFrame=new FrameLayout(this); qrFrame.setBackground(bg(WHITE,18,LINE));
-        ImageView qrImage=new ImageView(this); qrImage.setScaleType(ImageView.ScaleType.FIT_CENTER); qrImage.setPadding(dp(16),dp(16),dp(16),dp(16)); qrImage.setContentDescription("雨课堂官方登录二维码"); qrFrame.addView(qrImage,new FrameLayout.LayoutParams(-1,-1));
-        TextView placeholder=text("正在获取新的登录二维码…",13,MUTED,false); placeholder.setGravity(Gravity.CENTER); placeholder.setPadding(dp(18),0,dp(18),0); qrFrame.addView(placeholder,new FrameLayout.LayoutParams(-1,-1)); form.addView(qrFrame,lp(-1,224)); gap(form,14);
-        TextView hint=text("正在连接官方登录服务…",12,MUTED,false); hint.setGravity(Gravity.CENTER); form.addView(hint); gap(form,18);
-        Button qrButton=button("正在获取二维码…",true,() -> {}); qrButton.setEnabled(false); form.addView(qrButton);
-        addLoginAlternatives(form,
-            button("账号密码登录",false,() -> { dialog.dismiss(); openAccountLogin(false); }),
-            button("验证码登录",false,() -> { dialog.dismiss(); openAccountLogin(true); }),
-            button("Cookie 登录",false,() -> { dialog.dismiss(); openCookieLogin(); }));
-        accountEpoch++; busyCount=0; showLoading(); retire(api);
-        final QrLoginController.State[] state={QrLoginController.State.FETCHING}; final Dialog[] picker={null},confirmation={null};
-        QrLoginController controller=new QrLoginController(selected -> {
-            vault.clear(); prefs.edit().putInt("service",selected).apply(); RainApi client=configureApi(createLoginClient(selected,vault.session())); return client;
-        },new QrLoginController.Listener() {
-            @Override public void state(QrLoginController.State next,Bitmap image,String message,RainApi owner) {
-                if(loginDialog!=dialog||!dialog.isShowing()||user!=null) return; state[0]=next; if(owner!=null) api=owner;
-                boolean ready=next==QrLoginController.State.READY; qrImage.setImageBitmap(ready?image:null); qrImage.setVisibility(ready?View.VISIBLE:View.INVISIBLE); placeholder.setVisibility(ready?View.GONE:View.VISIBLE); placeholder.setText(next==QrLoginController.State.FETCHING?"正在获取新二维码…":next==QrLoginController.State.AUTHORIZED||next==QrLoginController.State.PROFILE_RETRY||next==QrLoginController.State.PROFILE_FAILED?"扫码已授权":next==QrLoginController.State.FAILED?"暂无可用二维码":"二维码已失效"); hint.setText(message);
-                boolean profileFailed=next==QrLoginController.State.PROFILE_FAILED; qrButton.setText(profileFailed?"重试获取账号信息":next==QrLoginController.State.FETCHING?"正在获取二维码…":"刷新二维码"); qrButton.setEnabled(next==QrLoginController.State.READY||next==QrLoginController.State.FAILED||next==QrLoginController.State.EXPIRED||next==QrLoginController.State.BACKOFF||profileFailed);
-            }
-            @Override public void signedIn(RainApi owner,JSONObject profile) {
-                if(loginDialog!=dialog||!dialog.isShowing()||user!=null) { owner.cancel(); return; }
-                if(picker[0]!=null) picker[0].dismiss(); if(confirmation[0]!=null) confirmation[0].dismiss(); loginSuccess(profile,owner);
-            }
-        });
-        qrController=controller;
-        qrButton.setOnClickListener(v -> {
-            if(state[0]==QrLoginController.State.PROFILE_FAILED) { controller.retryProfile(); return; }
-            if(confirmation[0]!=null&&confirmation[0].isShowing()) return;
-            UiKit.Sheet sheet=createSheet("刷新登录二维码？","确认后将停用当前二维码，获取新码并重新等待扫码。"); confirmation[0]=sheet.dialog;
-            sheet.panel.addView(button("确认刷新",true,() -> { sheet.dialog.dismiss(); controller.start(service[0]); }));  showSheet(sheet);
-        });
-        servicePicker.setOnClickListener(v -> {
-            if(picker[0]!=null&&picker[0].isShowing()) return;
-            picker[0]=chooseService(service[0],index -> { if(loginDialog!=dialog||!dialog.isShowing()||user!=null||index==service[0]) return; service[0]=index; servicePicker.setText(RainApi.SERVICES[index]); servicePicker.setContentDescription("雨课堂版本："+RainApi.SERVICES[index]+"，点击切换"); controller.start(index); });
-        });
-        dialog.setOnDismissListener(d -> {
-            controller.close(); if(qrController==controller) qrController=null; if(picker[0]!=null) picker[0].dismiss(); if(confirmation[0]!=null) confirmation[0].dismiss();
-            if(loginDialog!=dialog) return; loginDialog=null; loginEpoch++; maybeRestoreAddedAccount();
-            if(user==null) { vault.clear(); if(!isDestroyed()&&!isFinishing()) try { api=configureApi(new RainApi(prefs.getInt("service",0),vault.session())); } catch(Exception ignored) {} }
-        });
-        dialog.show();
-        controller.start(service[0]);
-    }
+    protected void checkForUpdates(boolean manual) { updateController.checkForUpdates(manual); }
+    private void showPendingUpdate() { updateController.showPendingUpdate(); }
+    private UiKit.Sheet createSheet(String title,String description) { return UiKit.createSheet(this,title,description,false); }
+    private UiKit.Sheet createSheet(String title,String description,boolean centered) { return UiKit.createSheet(this,title,description,centered); }
+    private void showSheet(UiKit.Sheet sheet) { showUiSheet(sheet); }
+    private void openLogin() { authController.openLogin(); }
     protected Dialog showHumanVerification(RainApi client,HumanVerification.Callback callback) {
-        if(humanVerificationDialog!=null) humanVerificationDialog.dismiss(); humanVerificationDialog=HumanVerification.show(this,client.host(),UserAgent.current(prefs),callback); return humanVerificationDialog;
+        if(humanVerificationDialog!=null) humanVerificationDialog.dismiss();
+        humanVerificationDialog=HumanVerification.show(this,client.host(),UserAgent.current(prefs),callback);
+        return humanVerificationDialog;
     }
-    private android.widget.EditText loginField(String hint,boolean secret) {
-        android.widget.EditText input=new android.widget.EditText(this); input.setHint(hint); input.setContentDescription(hint); input.setTextSize(14); input.setTextColor(INK); input.setHintTextColor(MUTED); input.setSingleLine(true); input.setPadding(dp(14),dp(12),dp(14),dp(12)); input.setBackground(bg(WHITE,12,LINE)); input.setSaveEnabled(false); input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS); input.setInputType(secret?android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS); return input;
-    }
-    private void openAccountLogin(boolean smsFirst) {
-        if(user!=null||downloading||joining||(loginDialog!=null&&loginDialog.isShowing())) return;
-        final Dialog dialog=new CardDialog(this,460); loginDialog=dialog; accountEpoch++; busyCount=0; showLoading();
-        LinearLayout form=column(); form.setPadding(dp(24),dp(26),dp(24),dp(20)); form.setBackground(bg(BG,24,0)); ScrollView scroll=new ScrollView(this); scroll.addView(form); dialog.setContentView(scroll);
-        cardHeader(form,"登录雨课堂",dialog,25); gap(form,10); form.addView(text("账号仅提交到所选雨课堂；密码不在本地保存。",12,MUTED,false)); gap(form,18);
-        Button server=button(RainApi.SERVICES[prefs.getInt("service",0)],false,() -> {}); form.addView(server); gap(form,14);
-        android.widget.EditText identity=loginField("手机号或邮箱",false),secret=loginField("密码",true); form.addView(identity,lp(-1,50)); gap(form,12); form.addView(secret,lp(-1,50)); gap(form,12);
-        Button send=button("获取验证码",false,() -> {}); form.addView(send); gap(form,10); TextView message=text("",12,0xffa35445,false); message.setTextIsSelectable(true); form.addView(message); gap(form,10);
-        Button submit=button("登录",true,() -> {});
-        form.addView(submit);
-        Runnable[] nextLogin={null};
-        Button qr=button("二维码登录",false,() -> { nextLogin[0]=this::openLogin; dialog.dismiss(); });
-        Button alternative=button("",false,() -> {});
-        Button cookie=button("Cookie 登录",false,() -> { nextLogin[0]=this::openCookieLogin; dialog.dismiss(); });
-        addLoginAlternatives(form,qr,alternative,cookie);
-        class CredentialFlow {
-            boolean sms=smsFirst,busy,disposed; int service=prefs.getInt("service",0),run; RainApi client; Dialog challenge,picker;
-            String sentPhone=""; HumanVerification.Proof sentProof;
-            final java.util.Map<String,Long> cooldown=new java.util.HashMap<>();
-            final Runnable tick=new Runnable() { @Override public void run() { if(disposed||!dialog.isShowing()) return; labels(); ui.postDelayed(this,1000); } };
-            boolean active(int epoch,RainApi owner) { return !disposed&&dialog.isShowing()&&loginDialog==dialog&&run==epoch&&loginEpoch==epoch&&client==owner&&api==owner&&!owner.isClosed()&&user==null; }
-            void fields() {
-                identity.setHint(sms?"手机号":"手机号或邮箱"); identity.setContentDescription(sms?"手机号":"手机号或邮箱"); identity.setInputType(sms?android.text.InputType.TYPE_CLASS_PHONE:android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-                secret.setHint(sms?"短信验证码":"密码"); secret.setContentDescription(sms?"短信验证码":"密码"); secret.setInputType(sms?android.text.InputType.TYPE_CLASS_NUMBER:android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            }
-            void labels() {
-                alternative.setText(sms?"账号密码登录":"验证码登录");
-                send.setVisibility(sms?View.VISIBLE:View.GONE);
-                long remaining=cooldown.getOrDefault(service+"|"+identity.getText().toString().trim(),0L)-android.os.SystemClock.elapsedRealtime(),seconds=Math.max(0,(remaining+999)/1000);
-                send.setText(seconds>0?seconds+" 秒后重试":"获取验证码"); send.setEnabled(!busy&&seconds==0&&client!=null); submit.setEnabled(!busy&&client!=null); submit.setText(busy?"处理中…":"登录"); identity.setEnabled(!busy); secret.setEnabled(!busy); qr.setEnabled(!busy); cookie.setEnabled(!busy);
-            }
-            void start() {
-                if(disposed) return; run=++loginEpoch; busy=false; sentPhone=""; sentProof=null; secret.setText(""); message.setText(""); fields(); if(challenge!=null) challenge.dismiss(); challenge=null;
-                retire(client==null?api:client); vault.clear();
-                try { prefs.edit().putInt("service",service).apply(); client=configureApi(createLoginClient(service,vault.session())); api=client; } catch(Exception e) { client=null; message.setText("登录服务无法连接，请重新选择版本"); }
-                server.setText(RainApi.SERVICES[service]); labels();
-            }
-            void fail(int epoch,RainApi owner,String reason) { if(!active(epoch,owner)) return; busy=false; message.setText(reason); labels(); }
-            void sendCode() {
-                if(busy||client==null) return; final String phone;
-                try { phone=LoginInput.phone(identity.getText().toString()); } catch(Exception e) { message.setText(e.getMessage()); return; }
-                if(cooldown.getOrDefault(service+"|"+phone,0L)>android.os.SystemClock.elapsedRealtime()) return;
-                final int epoch=run,selectedService=service; final RainApi owner=client; busy=true; message.setText(""); labels();
-                challenge=showHumanVerification(owner,new HumanVerification.Callback() {
-                    @Override public void verified(HumanVerification.Proof proof) {
-                        if(!active(epoch,owner)) return;
-                        work(() -> owner.sendLoginCode(phone,proof.ticket,proof.rand),ok -> { if(!active(epoch,owner)) return; sentPhone=phone; sentProof=proof; cooldown.put(selectedService+"|"+phone,android.os.SystemClock.elapsedRealtime()+60_000); busy=false; message.setText("验证码已发送，请查看短信"); labels(); secret.requestFocus(); },e -> fail(epoch,owner,"验证码发送失败："+error(e)));
-                    }
-                    @Override public void cancelled(String reason) { fail(epoch,owner,reason); }
-                });
-            }
-            void login() {
-                if(busy||client==null) return; final String account,value;
-                try { account=sms?LoginInput.phone(identity.getText().toString()):LoginInput.account(identity.getText().toString()); value=sms?LoginInput.code(secret.getText().toString()):LoginInput.password(secret.getText().toString()); } catch(Exception e) { message.setText(e.getMessage()); return; }
-                if(sms&&(sentProof==null||!account.equals(sentPhone))) { message.setText("请先为当前手机号获取验证码"); return; }
-                final int epoch=run; final RainApi owner=client; final boolean useSms=sms; busy=true; message.setText(""); labels();
-                HumanVerification.Callback action=new HumanVerification.Callback() {
-                    @Override public void verified(HumanVerification.Proof proof) {
-                        if(!active(epoch,owner)) return;
-                        work(() -> useSms?owner.smsLogin(account,value,proof.ticket,proof.rand):owner.passwordLogin(account,value,proof.ticket,proof.rand),profile -> { if(!active(epoch,owner)) return; secret.setText(""); sentProof=null; if(picker!=null) picker.dismiss(); loginSuccess(profile,owner); },e -> fail(epoch,owner,"登录失败："+error(e)));
-                    }
-                    @Override public void cancelled(String reason) { fail(epoch,owner,reason); }
-                };
-                if(useSms) action.verified(sentProof); else challenge=showHumanVerification(owner,action);
-            }
-            void dispose() {
-                disposed=true; ui.removeCallbacks(tick); secret.setText(""); sentProof=null; if(challenge!=null) challenge.dismiss(); if(picker!=null) picker.dismiss();
-                if(loginDialog!=dialog) return; loginDialog=null; loginEpoch++; maybeRestoreAddedAccount();
-                if(user==null) { vault.clear(); retire(client); if(!isDestroyed()&&!isFinishing()) try { api=configureApi(new RainApi(prefs.getInt("service",0),vault.session())); } catch(Exception ignored) {} }
-            }
-        }
-        CredentialFlow flow=new CredentialFlow();
-        alternative.setOnClickListener(v -> { flow.sms=!flow.sms; flow.start(); });
-        server.setOnClickListener(v -> { if(flow.picker!=null&&flow.picker.isShowing()) return; flow.picker=chooseService(flow.service,index -> { if(flow.disposed||index==flow.service) return; flow.service=index; flow.start(); }); }); submit.setOnClickListener(v -> flow.login()); send.setOnClickListener(v -> flow.sendCode());
-        dialog.setOnDismissListener(d -> {
-            flow.dispose();
-            if(nextLogin[0]!=null&&!isDestroyed()&&!isFinishing()&&user==null) nextLogin[0].run();
-        }); dialog.show(); flow.start(); ui.post(flow.tick);
-    }
+    private android.widget.EditText loginField(String hint,boolean secret) { return UiKit.loginField(this,hint,secret); }
+    private void openAccountLogin(boolean smsFirst) { authController.openAccountLogin(smsFirst); }
 
     private RainApi configureApi(RainApi client) { client.configure(lessonCache.session()); client.setUserAgent(UserAgent.current(prefs)); client.setDeviceInfo(UserAgent.deviceBrand(),UserAgent.deviceVersion()); client.setCheckinSource(CheckinSettings.effectiveSource(prefs)); return client; }
     protected RainApi createLoginClient(int service,RainApi.CookieStorage storage) throws Exception { return new RainApi(service,storage); }
 
     private void rememberAccount(JSONObject profile,RainApi client) throws Exception {
-        String key=accounts.remember(prefs.getInt("service",0),profile,client.cookieSnapshot()); client.promoteSession(accounts.mirror(vault.session(),key)); client.rememberLogin(); accounts.active(key); addingAccountFrom=null;
+        String key=accounts.remember(prefs.getInt("service",0),profile,client.cookieSnapshot()); client.promoteSession(accounts.mirror(vault.session(),key)); client.rememberLogin(); accounts.active(key); if(accountManagerController!=null) accountManagerController.clearAddingAccountFrom(); else addingAccountFrom=null;
     }
     private void loginSuccess(JSONObject profile,RainApi a) { try { a.rememberLogin(); rememberAccount(profile,a); } catch(Exception e) { retire(a); toast(error(e)); return; } api=a; user=profile; loginEpoch++; if(loginDialog!=null) loginDialog.dismiss(); tab=0; catalog=null; onlyLive=false; courseError=null; courseUpdated=0; render(); loadCourses(); if(a.storageWarning()!=null) toast(a.storageWarning()); else toast("登录成功，欢迎回来"); }
     private boolean checkingLocation;
@@ -1585,8 +1264,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() { if(exitingForUpdate) return; if(pendingUpdate!=null&&pendingUpdate.required(BuildConfig.VERSION_CODE)) { showPendingUpdate(); return; } if(checkingCredentials&&cancelEntryLookup!=null) { cancelEntryLookup.run(); return; } if(tab==1&&dynamicView==HISTORY_READER) { dynamicView=DETAIL; render(); } else if(tab==1&&dynamicView!=FEED) showFeed(); else if(tab==1&&batchSelectMode) { batchSelectMode=false; batchSelectedLessons.clear(); bindFeed(); } else if(tab!=0) { tab=0; render(); } else super.onBackPressed(); }
-    @Override protected void onStart() { super.onStart(); foreground=true; updateClassroomRetry(); if(quizDialog!=null) quizDialog.foreground(true); checkForUpdates(false); }
-    @Override protected void onStop() { foreground=false; stopLocationSync();stopClassroomRetry(); if(quizDialog!=null) quizDialog.foreground(false); flushActivityCache(); super.onStop(); }
-    @Override protected void onDestroy() { if(aiSettingsDialog!=null) aiSettingsDialog.close(); foreground=false; stopClassroomRetry(); classroomConnectionRevision++; closeQuiz(); lessonQuiz=null; if(batchCheckin!=null) batchCheckin.close(); if(dynamicCredentialLookup!=null) dynamicCredentialLookup.set(true); if(cookieDialog!=null) cookieDialog.dismiss(); if(humanVerificationDialog!=null) humanVerificationDialog.dismiss(); if(loginDialog!=null) loginDialog.dismiss(); if(updateChecker!=null) updateChecker.close(); updateIo.shutdownNow(); if(updateDialog!=null) updateDialog.dismiss(); if(qrController!=null) qrController.close(); if(cancelEntryLookup!=null) cancelEntryLookup.run(); flushActivityCache(); feedIo.shutdown(); loginEpoch++; accountEpoch++; cancelLocationFlow(); if(fullDialog!=null) fullDialog.dismiss(); if(exportController!=null) exportController.cancelAndReset(); if(api!=null) api.cancel(); ioPools.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onStart() { super.onStart(); foreground=true; if(quizDialog!=null&&quizDialog.showing()) cancelBackgroundAutoSubmits(); updateClassroomRetry(); updateAutoSubmitKeepAlive(null); if(quizDialog!=null) quizDialog.foreground(true); checkForUpdates(false); }
+    @Override protected void onStop() { foreground=false; stopLocationSync(); if(quizDialog!=null) quizDialog.foreground(false); if(lessonQuiz!=null) scheduleBackgroundAutoSubmit(lessonQuiz); updateClassroomRetry(); updateAutoSubmitKeepAlive(null); flushActivityCache(); super.onStop(); }
+    @Override protected void onDestroy() { if(aiSettingsDialog!=null) aiSettingsDialog.close(); foreground=false; stopClassroomRetry(); classroomConnectionRevision++; closeQuiz(); lessonQuiz=null; if(accountManagerController!=null) accountManagerController.cancelBatchCheckin(); if(dynamicCredentialLookup!=null) dynamicCredentialLookup.set(true); if(humanVerificationDialog!=null) humanVerificationDialog.dismiss(); if(authController!=null) authController.closeAll(); if(updateController!=null) updateController.close(); if(cancelEntryLookup!=null) cancelEntryLookup.run(); flushActivityCache(); feedIo.shutdown(); loginEpoch++; accountEpoch++; cancelLocationFlow(); if(fullDialog!=null) fullDialog.dismiss(); if(exportController!=null) exportController.cancelAndReset(); if(api!=null) api.cancel(); if(slideReaderController!=null) slideReaderController.clearPrefetching(); ioPools.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy(); }
     private static View Icon(android.content.Context c,int kind,int color) { return new UiKit.StrokeIcon(c,kind,color); }
 }

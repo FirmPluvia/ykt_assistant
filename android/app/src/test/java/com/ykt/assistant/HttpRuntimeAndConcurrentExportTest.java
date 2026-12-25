@@ -131,4 +131,36 @@ public class HttpRuntimeAndConcurrentExportTest {
             SlideExporter.cleanup(folder);
         }
     }
+
+    @Test public void slideExporterRetriesTransientFailureAndPreservesOrder() throws Exception {
+        Context context=RuntimeEnvironment.getApplication();
+        File folder=new File(context.getCacheDir(),"retry-test-"+System.nanoTime());
+        JSONArray slides=new JSONArray();
+        for(int i=1;i<=3;i++) slides.put(RainApi.object("id","s"+i,"index",i));
+        JSONObject deck=RainApi.object("title","重试测试","slides",slides);
+        AtomicInteger page2Attempts=new AtomicInteger();
+        try {
+            File zip=SlideExporter.buildFile(slide -> {
+                int idx=slide.getInt("index");
+                if(idx==2&&page2Attempts.incrementAndGet()==1) {
+                    throw new java.io.IOException("transient timeout");
+                }
+                byte[] tag=("P"+idx).getBytes(StandardCharsets.UTF_8);
+                byte[] data=new byte[PNG_1X1.length+tag.length];
+                System.arraycopy(PNG_1X1,0,data,0,PNG_1X1.length);
+                System.arraycopy(tag,0,data,PNG_1X1.length,tag.length);
+                return data;
+            },deck,"zip",folder,null,() -> false);
+            assertEquals(2,page2Attempts.get());
+            assertTrue(zip.exists());
+            try(ZipFile zf=new ZipFile(zip)) {
+                assertEquals(3,zf.size());
+                assertNotNull(zf.getEntry("001.png"));
+                assertNotNull(zf.getEntry("002.png"));
+                assertNotNull(zf.getEntry("003.png"));
+            }
+        } finally {
+            SlideExporter.cleanup(folder);
+        }
+    }
 }

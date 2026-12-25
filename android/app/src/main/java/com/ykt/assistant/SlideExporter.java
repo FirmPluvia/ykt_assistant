@@ -57,6 +57,34 @@ final class SlideExporter {
         Bitmap b=BitmapFactory.decodeByteArray(data,0,data.length,options); if(b==null) throw new Exception("图片无法解码"); return b;
     }
 
+    private static final int MAX_SLIDE_FETCH_ATTEMPTS=3;
+
+    private static byte[] fetchWithRetry(ImageSource source,JSONObject slide,java.util.function.BooleanSupplier cancelled) throws Exception {
+        Exception last=null;
+        for(int attempt=0;attempt<MAX_SLIDE_FETCH_ATTEMPTS;attempt++) {
+            active(cancelled);
+            try {
+                byte[] data=source.fetch(slide);
+                active(cancelled);
+                return data;
+            } catch(java.io.InterruptedIOException e) {
+                throw e;
+            } catch(Exception e) {
+                if(cancelled!=null&&cancelled.getAsBoolean()) throw new java.io.InterruptedIOException("下载已取消");
+                if(e instanceof RainApi.Failure) {
+                    int code=((RainApi.Failure)e).code;
+                    if(code>=400&&code<500) throw e;
+                }
+                last=e;
+                if(attempt+1<MAX_SLIDE_FETCH_ATTEMPTS) {
+                    try { Thread.sleep(attempt==0?250L:700L); }
+                    catch(InterruptedException ie) { Thread.currentThread().interrupt(); throw new java.io.InterruptedIOException("下载已取消"); }
+                }
+            }
+        }
+        throw last!=null?last:new Exception("页面图片下载失败");
+    }
+
     private static File fetchSingleSlide(
         ImageSource source,
         JSONObject slide,
@@ -67,9 +95,7 @@ final class SlideExporter {
         AtomicReference<Double> firstRatio,
         java.util.function.BooleanSupplier cancelled
     ) throws Exception {
-        active(cancelled);
-        byte[] bytes=source.fetch(slide);
-        active(cancelled);
+        byte[] bytes=fetchWithRetry(source,slide,cancelled);
         if(totalSize.addAndGet(bytes.length)>MAX_DECK_BYTES) throw new Exception("课件超过 150MB，请分次保存页面");
         String ext=bytes.length>3&&bytes[0]==(byte)0x89?"png":bytes.length>3&&bytes[0]=='G'?"gif":bytes.length>12&&bytes[0]=='R'?"webp":"jpg";
         File file=new File(folder,(index+1)+"."+(format.equals("pptx")?"jpg":ext));

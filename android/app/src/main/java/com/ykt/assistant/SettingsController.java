@@ -210,10 +210,6 @@ final class SettingsController {
 
         CheckBox askBatch=UiKit.checkBox(a,"批量下载前每次询问保存设置",DownloadSettings.askBatchSettings(prefs),"download-ask-batch-settings");
         sheet.panel.addView(askBatch);
-        UiKit.gap(a,sheet.panel,4);
-
-        CheckBox askLocation=UiKit.checkBox(a,"单份下载前每次询问保存位置",DownloadSettings.askEveryTime(prefs),"download-ask-every-time");
-        sheet.panel.addView(askLocation);
         UiKit.gap(a,sheet.panel,12);
 
         sheet.panel.addView(UiKit.text(a,"自定义默认保存方式",12,UiKit.INK,true));
@@ -296,7 +292,6 @@ final class SettingsController {
             subDirInput.setText(DownloadSettings.subDir(prefs));
             askSingle.setChecked(DownloadSettings.askSingleSettings(prefs));
             askBatch.setChecked(DownloadSettings.askBatchSettings(prefs));
-            askLocation.setChecked(DownloadSettings.askEveryTime(prefs));
             String sf=DownloadSettings.singleFormat(prefs);
             String bf=DownloadSettings.batchFormat(prefs);
             styleModeGroup(a,new Button[]{singlePptx,singleZip,singleImages},DownloadSettings.FORMAT_ZIP.equals(sf)?1:DownloadSettings.FORMAT_IMAGES.equals(sf)?2:0);
@@ -308,7 +303,6 @@ final class SettingsController {
 
         askSingle.setOnCheckedChangeListener((v,value) -> DownloadSettings.setAskSingleSettings(prefs,value));
         askBatch.setOnCheckedChangeListener((v,value) -> DownloadSettings.setAskBatchSettings(prefs,value));
-        askLocation.setOnCheckedChangeListener((v,value) -> DownloadSettings.setAskEveryTime(prefs,value));
         singlePptx.setOnClickListener(v -> { DownloadSettings.saveSingleFormat(prefs,DownloadSettings.FORMAT_PPTX); syncUi.run(); });
         singleZip.setOnClickListener(v -> { DownloadSettings.saveSingleFormat(prefs,DownloadSettings.FORMAT_ZIP); syncUi.run(); });
         singleImages.setOnClickListener(v -> { DownloadSettings.saveSingleFormat(prefs,DownloadSettings.FORMAT_IMAGES); syncUi.run(); });

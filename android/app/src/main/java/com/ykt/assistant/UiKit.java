@@ -124,11 +124,30 @@ final class UiKit {
         return box;
     }
 
+    static TextView accountAction(Context c,String label,Runnable action) {
+        TextView view=text(c,label,12,GREEN,true);
+        view.setGravity(Gravity.CENTER);
+        view.setMinHeight(dp(c,44));
+        view.setPadding(dp(c,8),0,dp(c,8),0);
+        view.setFocusable(true);
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x142c5846),bg(c,PALE,10,0),bg(c,WHITE,10,0)));
+        view.setOnClickListener(v -> action.run());
+        return view;
+    }
+
     static LinearLayout compactCard(Context c) {
         LinearLayout card=column(c);
         card.setPadding(dp(c,16),dp(c,12),dp(c,16),dp(c,12));
         card.setBackground(bg(c,WHITE,16,LINE));
         return card;
+    }
+
+    static TextView pill(Context c,String value,int color,int background) {
+        TextView t=text(c,value,11,color,true);
+        t.setPadding(dp(c,10),dp(c,5),dp(c,10),dp(c,5));
+        t.setBackground(bg(c,background,20,0));
+        t.setGravity(Gravity.CENTER);
+        return t;
     }
 
     static void detailLine(Context c,LinearLayout parent,String label,String value) {

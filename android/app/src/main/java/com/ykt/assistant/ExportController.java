@@ -99,6 +99,7 @@ final class ExportController {
         pendingImage=null;
         exportPresentation=null;
         pendingExportApi=null;
+        ExportForegroundService.stop(host.activity());
         publishState();
     }
 
@@ -113,17 +114,8 @@ final class ExportController {
         SharedPreferences prefs=host.prefs();
         if(!DownloadSettings.askSingleSettings(prefs)&&DownloadSettings.hasSingleDefaults(prefs)) {
             String fmt=DownloadSettings.singleFormat(prefs);
-            if(DownloadSettings.FORMAT_IMAGES.equals(fmt)) {
-                if(DownloadSettings.askEveryTime(prefs)) launchSingleImagesDirPicker(owner,account,selectedPresentation,folderName);
-                else startDirectImagesExport(owner,account,selectedPresentation,folderName,null);
-            } else if(DownloadSettings.askEveryTime(prefs)) {
-                pendingFormat=fmt; exportPresentation=selectedPresentation; pendingExportApi=owner; pendingExportEpoch=account; publishState();
-                String title=DownloadSettings.sanitizeFileName(selectedPresentation.optString("title","雨课堂课件"),"雨课堂课件",100);
-                Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(SlideExporter.mimeForFormat(fmt)).putExtra(Intent.EXTRA_TITLE,title+"."+fmt);
-                try { host.startActivityForResult(save,saveRequestCode); } catch(Exception e) { pendingFormat=null; exportPresentation=null; pendingExportApi=null; publishState(); host.toast("未找到系统文件保存程序"); }
-            } else {
-                startDirectPresentationExport(owner,account,selectedPresentation,fmt);
-            }
+            if(DownloadSettings.FORMAT_IMAGES.equals(fmt)) startDirectImagesExport(owner,account,selectedPresentation,folderName,null);
+            else startDirectPresentationExport(owner,account,selectedPresentation,fmt);
             return;
         }
         UiKit.Sheet sheet=UiKit.createSheet(a,"下载课件",shown.optString("title","当前课件"),false);
@@ -179,7 +171,6 @@ final class ExportController {
             if(account!=host.accountEpoch()||host.api()!=owner||owner==null||owner.isClosed()) { host.toast("账号已变更，请重新选择课件"); return; }
             String format=formats[selected[0]];
             DownloadSettings.rememberFirstSingleFormat(prefs,format);
-            if(DownloadSettings.askEveryTime(prefs)) { launchPicker.run(); return; }
             if(DownloadSettings.FORMAT_IMAGES.equals(format)) startDirectImagesExport(owner,account,selectedPresentation,folderName,null);
             else startDirectPresentationExport(owner,account,selectedPresentation,format);
         }));
@@ -202,17 +193,19 @@ final class ExportController {
         DownloadTask job=new DownloadTask(owner,ownerEpoch);
         activeDownload=job;
         publishState();
-        DownloadPanel panel=new DownloadPanel(job,p.optString("title","当前课件"));
+        String deckTitle=p.optString("title","当前课件");
+        DownloadPanel panel=new DownloadPanel(job,deckTitle);
         job.panel=panel;
+        ExportForegroundService.start(host.activity(),"正在导出课件",deckTitle);
         host.runExport(() -> {
             DownloadSettings.Target target=DownloadSettings.openTarget(host.activity(),host.prefs(),null,fileName,mime);
             SlideExporter.saveToTarget(host.activity(),s -> owner.slideImage(s,job),p,format,target,job::publish,job);
             return target.displayPath;
         },savedPath -> {
-            downloading=false; activeDownload=null; publishState();
+            downloading=false; activeDownload=null; ExportForegroundService.stop(host.activity()); publishState();
             panel.finish(true,false,"课件已保存到 "+savedPath);
         },e -> {
-            downloading=false; activeDownload=null; publishState();
+            downloading=false; activeDownload=null; ExportForegroundService.stop(host.activity()); publishState();
             boolean cancelled=job.cancelled.get();
             panel.finish(false,cancelled,cancelled?"保存任务已停止":host.error(e));
         });
@@ -243,9 +236,11 @@ final class ExportController {
         DownloadTask job=new DownloadTask(owner,ownerEpoch);
         activeDownload=job;
         publishState();
-        DownloadPanel panel=new DownloadPanel(job,p.optString("title","当前课件"));
+        String deckTitle=p.optString("title","当前课件");
+        DownloadPanel panel=new DownloadPanel(job,deckTitle);
         job.panel=panel;
         String destDir=DownloadSettings.displaySubDirPath(host.prefs(),overrideTreeUri,folderName);
+        ExportForegroundService.start(host.activity(),"正在导出课件图片",deckTitle);
         host.runExport(() -> {
             int pages=SlideExporter.saveImagesToDirectory(
                 host.activity(),
@@ -257,10 +252,10 @@ final class ExportController {
             );
             return "共 "+pages+" 张图片已保存到 "+destDir;
         },msg -> {
-            downloading=false; activeDownload=null; publishState();
+            downloading=false; activeDownload=null; ExportForegroundService.stop(host.activity()); publishState();
             panel.finish(true,false,msg);
         },e -> {
-            downloading=false; activeDownload=null; publishState();
+            downloading=false; activeDownload=null; ExportForegroundService.stop(host.activity()); publishState();
             boolean cancelled=job.cancelled.get();
             panel.finish(false,cancelled,cancelled?"保存任务已停止":host.error(e));
         });
@@ -282,8 +277,10 @@ final class ExportController {
         DownloadTask job=new DownloadTask(a,ownerEpoch);
         activeDownload=job;
         publishState();
-        DownloadPanel panel=new DownloadPanel(job,p.optString("title","当前课件"));
+        String deckTitle=p.optString("title","当前课件");
+        DownloadPanel panel=new DownloadPanel(job,deckTitle);
         job.panel=panel;
+        ExportForegroundService.start(host.activity(),"正在导出课件",deckTitle);
         host.runExport(() -> {
             try {
                 SlideExporter.save(host.activity(),s -> a.slideImage(s,job),p,format,destination,job::publish,job);
@@ -293,10 +290,10 @@ final class ExportController {
                 throw e;
             }
         },ok -> {
-            downloading=false; activeDownload=null; publishState();
+            downloading=false; activeDownload=null; ExportForegroundService.stop(host.activity()); publishState();
             panel.finish(true,false,"课件已保存到所选位置");
         },e -> {
-            downloading=false; activeDownload=null; publishState();
+            downloading=false; activeDownload=null; ExportForegroundService.stop(host.activity()); publishState();
             boolean cancelled=job.cancelled.get();
             panel.finish(false,cancelled,cancelled?"保存任务已停止":host.error(e));
         });
@@ -319,7 +316,7 @@ final class ExportController {
             sheet.dialog.dismiss();
             if(account!=host.accountEpoch()||owner==null||host.api()!=owner||owner.isClosed()) { host.toast("账号已变更，请重新选择图片"); return; }
             if(isBusy()) { host.toast("已有保存任务，请先完成"); return; }
-            fetchSingleImage(owner,slide,title,index+1,!DownloadSettings.askEveryTime(host.prefs()));
+            fetchSingleImage(owner,slide,title,index+1,true);
         }));
         UiKit.gap(a,sheet.panel,10);
         sheet.panel.addView(UiKit.button(a,"选择保存位置",false,() -> {
@@ -452,8 +449,22 @@ final class ExportController {
         String[] fmtNames={"PPTX 演示文稿","ZIP 页面图片","纯图片保存"},fmtDetails={"每个课件生成图片版 PPTX","每个课件保存为页面图片 ZIP","逐页保存原图到 <目录>/课堂名 子目录"},formats={"pptx","zip","images"},fmtBadges={"PPTX","ZIP","IMG"};
         String savedBatchFmt=DownloadSettings.batchFormat(prefs);
         final int[] selectedFmt={DownloadSettings.FORMAT_ZIP.equals(savedBatchFmt)?1:DownloadSettings.FORMAT_IMAGES.equals(savedBatchFmt)?2:0};
-        LinearLayout[] fmtRows=new LinearLayout[3];
-        FrameLayout[] fmtRadios=new FrameLayout[3];
+        final int[] selectedMode={DownloadSettings.batchMerge(prefs)?0:1};
+        final LinearLayout[] fmtRows=new LinearLayout[3];
+        final FrameLayout[] fmtRadios=new FrameLayout[3];
+        final LinearLayout[] modeRows=new LinearLayout[2];
+        final FrameLayout[] modeRadios=new FrameLayout[2];
+        final TextView[] modeDetailViews=new TextView[2];
+        final Runnable syncModeDetails=() -> {
+            if(modeDetailViews[0]==null||modeDetailViews[1]==null) return;
+            if(selectedFmt[0]==2) {
+                modeDetailViews[0].setText("按 <课堂名>/001.png 单层分目录打包进单个 ZIP");
+                modeDetailViews[1].setText("直接按 <目录>/<课堂名>/001.png 保存逐页原图");
+            } else {
+                modeDetailViews[0].setText("所有导出的课件打包合并为单个 ZIP 压缩包");
+                modeDetailViews[1].setText("每份课件单独保存为独立文件到目标目录");
+            }
+        };
         for(int i=0;i<3;i++) {
             final int index=i;
             LinearLayout option=UiKit.row(a);
@@ -475,7 +486,16 @@ final class ExportController {
             fmtRadios[i]=radio; fmtRows[i]=option;
             sheet.panel.addView(option,UiKit.lp(a,-1,-2));
             UiKit.gap(a,sheet.panel,8);
-            option.setOnClickListener(v -> { selectedFmt[0]=index; UiKit.updateFormatRows(a,fmtRows,fmtRadios,index); });
+            option.setOnClickListener(v -> {
+                boolean switchedToImages=index==2&&selectedFmt[0]!=2;
+                selectedFmt[0]=index;
+                UiKit.updateFormatRows(a,fmtRows,fmtRadios,index);
+                if(switchedToImages&&selectedMode[0]==0) {
+                    selectedMode[0]=1;
+                    if(modeRows[0]!=null) UiKit.updateFormatRows(a,modeRows,modeRadios,1);
+                }
+                syncModeDetails.run();
+            });
         }
         UiKit.updateFormatRows(a,fmtRows,fmtRadios,selectedFmt[0]);
         UiKit.gap(a,sheet.panel,8);
@@ -483,9 +503,6 @@ final class ExportController {
         sheet.panel.addView(UiKit.text(a,"2. 选择保存方式",12,UiKit.INK,true));
         UiKit.gap(a,sheet.panel,8);
         String[] modeNames={"合并为一个 ZIP","逐个保存到目录"},modeDetails={"所有导出的课件打包合并为单个 ZIP 压缩包","每份课件单独保存为独立文件到目标目录"},modeBadges={"合并","逐个"};
-        final int[] selectedMode={DownloadSettings.batchMerge(prefs)?0:1};
-        LinearLayout[] modeRows=new LinearLayout[2];
-        FrameLayout[] modeRadios=new FrameLayout[2];
         for(int i=0;i<2;i++) {
             final int index=i;
             LinearLayout option=UiKit.row(a);
@@ -500,7 +517,9 @@ final class ExportController {
             content.setPadding(UiKit.dp(a,12),0,UiKit.dp(a,8),0);
             content.addView(UiKit.text(a,modeNames[i],14,UiKit.INK,true));
             UiKit.gap(a,content,4);
-            content.addView(UiKit.text(a,modeDetails[i],11,UiKit.MUTED,false));
+            TextView detailView=UiKit.text(a,modeDetails[i],11,UiKit.MUTED,false);
+            modeDetailViews[i]=detailView;
+            content.addView(detailView);
             option.addView(content,new LinearLayout.LayoutParams(0,-2,1));
             FrameLayout radio=new FrameLayout(a);
             option.addView(radio,UiKit.lp(a,22,22));
@@ -509,6 +528,7 @@ final class ExportController {
             UiKit.gap(a,sheet.panel,8);
             option.setOnClickListener(v -> { selectedMode[0]=index; UiKit.updateFormatRows(a,modeRows,modeRadios,index); });
         }
+        syncModeDetails.run();
         UiKit.updateFormatRows(a,modeRows,modeRadios,selectedMode[0]);
         UiKit.gap(a,sheet.panel,8);
         sheet.panel.addView(UiKit.text(a,"默认保存路径："+DownloadSettings.displayPath(host.prefs()),11,UiKit.GREEN,true));
@@ -556,6 +576,7 @@ final class ExportController {
         publishState();
         BatchExportPanel panel=new BatchExportPanel(job,items.size(),format,merge);
         job.panel=panel;
+        ExportForegroundService.start(a,"正在批量导出课件","共 "+items.size()+" 节课堂 · "+DownloadSettings.formatLabel(format));
         String destDirLabel=overrideTreeUri!=null?DownloadSettings.formatTreeLabel(overrideTreeUri):DownloadSettings.displayPath(host.prefs());
         BatchSlideExporter.LessonSource source=new BatchSlideExporter.LessonSource() {
             @Override public LessonReport report(String lessonId) throws Exception {
@@ -594,10 +615,13 @@ final class ExportController {
                     return DownloadSettings.openTargetInSubDir(a,host.prefs(),overrideTreeUri,subDir,fileName,mime);
                 }
             },
-            p -> host.ui().post(() -> { if(!a.isDestroyed()&&activeBatchExport==job&&!job.getAsBoolean()) panel.update(p); }),
+            p -> {
+                ExportForegroundService.update(a,"正在批量导出课件 ("+p.percent+"%)",p.detail!=null&&!p.detail.isEmpty()?p.detail:(p.currentLesson==null?"正在导出…":p.currentLesson),p.percent,false);
+                host.ui().post(() -> { if(!a.isDestroyed()&&activeBatchExport==job&&!job.getAsBoolean()) panel.update(p); });
+            },
             job
         ),result -> {
-            downloading=false; activeBatchExport=null; publishState();
+            downloading=false; activeBatchExport=null; ExportForegroundService.stop(a); publishState();
             host.onBatchExportFinished();
             String where=result.merged&&!result.savedPaths.isEmpty()?"已保存到 "+result.savedPaths.get(0):"已逐个保存到 "+destDirLabel;
             if(!result.warnings.isEmpty()) {
@@ -609,7 +633,7 @@ final class ExportController {
             }
             panel.finish(true,false,"批量导出完成",result.summaryLine(),where);
         },e -> {
-            downloading=false; activeBatchExport=null; publishState();
+            downloading=false; activeBatchExport=null; ExportForegroundService.stop(a); publishState();
             boolean cancelled=job.cancelled.get();
             panel.finish(false,cancelled,cancelled?"已取消批量导出":"批量导出失败",cancelled?"批量导出任务已停止":host.error(e),cancelled?"未完成的文件已尝试清理":"可稍后重试或调整所选课堂");
         });
@@ -663,6 +687,8 @@ final class ExportController {
             long now=SystemClock.elapsedRealtime();
             if(progress.stage==lastStage&&now-lastUpdate<100&&progress.percent()!=100) return;
             lastUpdate=now; lastStage=progress.stage;
+            String fgDetail=progress.stage==ExportProgress.Stage.FETCH?"正在获取页面 "+progress.pages+"/"+progress.totalPages:progress.stage==ExportProgress.Stage.BUILD?"正在生成课件文件":"正在保存 "+progress.percent()+"%";
+            ExportForegroundService.update(host.activity(),"正在导出课件",fgDetail,progress.percent(),progress.stage==ExportProgress.Stage.BUILD);
             host.ui().post(() -> { if(!host.activity().isDestroyed()&&activeDownload==this&&!getAsBoolean()) panel.update(progress); });
         }
     }

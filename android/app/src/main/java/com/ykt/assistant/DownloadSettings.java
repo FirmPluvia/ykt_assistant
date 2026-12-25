@@ -24,7 +24,6 @@ final class DownloadSettings {
     static final String KEY_SUBDIR="download_subdir";
     static final String KEY_TREE_URI="download_tree_uri";
     static final String KEY_TREE_LABEL="download_tree_label";
-    static final String KEY_ASK_EVERY_TIME="download_ask_every_time";
     static final String KEY_ASK_SINGLE_SETTINGS="download_ask_single_settings";
     static final String KEY_ASK_BATCH_SETTINGS="download_ask_batch_settings";
     static final String KEY_SINGLE_FORMAT="download_single_format";
@@ -104,10 +103,6 @@ final class DownloadSettings {
         if(prefs==null) return "";
         String label=prefs.getString(KEY_TREE_LABEL,"");
         return label==null?"":label.trim();
-    }
-
-    static boolean askEveryTime(SharedPreferences prefs) {
-        return prefs!=null&&prefs.getBoolean(KEY_ASK_EVERY_TIME,false);
     }
 
     static boolean askSingleSettings(SharedPreferences prefs) {
@@ -198,10 +193,6 @@ final class DownloadSettings {
             .apply();
     }
 
-    static void setAskEveryTime(SharedPreferences prefs,boolean ask) {
-        prefs.edit().putBoolean(KEY_ASK_EVERY_TIME,ask).apply();
-    }
-
     static void setAskSingleSettings(SharedPreferences prefs,boolean ask) {
         prefs.edit().putBoolean(KEY_ASK_SINGLE_SETTINGS,ask).apply();
     }
@@ -240,7 +231,6 @@ final class DownloadSettings {
             .remove(KEY_SUBDIR)
             .remove(KEY_TREE_URI)
             .remove(KEY_TREE_LABEL)
-            .remove(KEY_ASK_EVERY_TIME)
             .remove(KEY_ASK_SINGLE_SETTINGS)
             .remove(KEY_ASK_BATCH_SETTINGS)
             .remove(KEY_SINGLE_FORMAT)
@@ -334,18 +324,48 @@ final class DownloadSettings {
         return openLegacyFileTarget(context,sub,safeName);
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<String,Uri> TREE_SUBDIR_CACHE=new java.util.concurrent.ConcurrentHashMap<>();
+
+    static void clearTreeSubDirCache() {
+        TREE_SUBDIR_CACHE.clear();
+    }
+
     private static Target openTreeTarget(Context context,Uri treeUri,String childDir,String fileName,String mime) throws Exception {
         ContentResolver resolver=context.getContentResolver();
         String parentDocId=DocumentsContract.getTreeDocumentId(treeUri);
-        Uri parentDoc=DocumentsContract.buildDocumentUriUsingTree(treeUri,parentDocId);
+        Uri rootDoc=DocumentsContract.buildDocumentUriUsingTree(treeUri,parentDocId);
+        Uri parentDoc=rootDoc;
         String labelBase=formatTreeLabel(treeUri);
+        String cacheKey=null;
+        boolean usedCache=false;
         if(childDir!=null&&!childDir.isEmpty()) {
-            Uri subFolder=findOrCreateTreeSubDir(resolver,treeUri,parentDocId,parentDoc,childDir);
-            if(subFolder==null) throw new IOException("无法在所选目录中创建子目录："+childDir);
-            parentDoc=subFolder;
+            cacheKey=treeUri.toString()+"\n"+childDir;
+            Uri cached=TREE_SUBDIR_CACHE.get(cacheKey);
+            if(cached!=null) {
+                parentDoc=cached;
+                usedCache=true;
+            } else {
+                Uri subFolder=findOrCreateTreeSubDir(resolver,treeUri,parentDocId,rootDoc,childDir);
+                if(subFolder==null) throw new IOException("无法在所选目录中创建子目录："+childDir);
+                if(TREE_SUBDIR_CACHE.size()>64) TREE_SUBDIR_CACHE.clear();
+                TREE_SUBDIR_CACHE.put(cacheKey,subFolder);
+                parentDoc=subFolder;
+            }
             labelBase=labelBase+"/"+childDir;
         }
-        Uri created=DocumentsContract.createDocument(resolver,parentDoc,mime,fileName);
+        Uri created=null;
+        try {
+            created=DocumentsContract.createDocument(resolver,parentDoc,mime,fileName);
+        } catch(Exception e) {
+            if(!usedCache) throw e;
+        }
+        if(created==null&&usedCache) {
+            TREE_SUBDIR_CACHE.remove(cacheKey);
+            Uri subFolder=findOrCreateTreeSubDir(resolver,treeUri,parentDocId,rootDoc,childDir);
+            if(subFolder==null) throw new IOException("无法在所选目录中创建子目录："+childDir);
+            TREE_SUBDIR_CACHE.put(cacheKey,subFolder);
+            created=DocumentsContract.createDocument(resolver,subFolder,mime,fileName);
+        }
         if(created==null) throw new IOException("无法在所选目录中创建文件，请重新授权目录");
         return new Target(context,created,null,labelBase+"/"+fileName,false);
     }

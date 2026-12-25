@@ -16,7 +16,9 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowLooper;
 import java.io.File;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
@@ -55,7 +57,6 @@ public class DownloadSettingsAndBatchExportTest {
         assertEquals("pptx",DownloadSettings.singleFormat(prefs));
         assertEquals("pptx",DownloadSettings.batchFormat(prefs));
         assertTrue(DownloadSettings.batchMerge(prefs));
-        assertFalse(DownloadSettings.askEveryTime(prefs));
 
         assertEquals("高数课件",DownloadSettings.normalizeSubDir("Download/高数课件"));
         assertEquals("2026/物理",DownloadSettings.normalizeSubDir("/Downloads/2026/物理/"));
@@ -70,8 +71,6 @@ public class DownloadSettingsAndBatchExportTest {
         DownloadSettings.saveTreeUri(context,prefs,tree,0);
         assertEquals("Documents/MySlides",DownloadSettings.displayPath(prefs));
 
-        DownloadSettings.setAskEveryTime(prefs,true);
-        assertTrue(DownloadSettings.askEveryTime(prefs));
         assertTrue(DownloadSettings.summary(prefs).startsWith("Documents/MySlides"));
         DownloadSettings.rememberFirstSingleFormat(prefs,"zip");
         assertEquals("zip",DownloadSettings.singleFormat(prefs));
@@ -86,7 +85,6 @@ public class DownloadSettingsAndBatchExportTest {
 
         DownloadSettings.reset(prefs);
         assertEquals("Download/雨课堂课件",DownloadSettings.displayPath(prefs));
-        assertFalse(DownloadSettings.askEveryTime(prefs));
     }
 
     @Test public void uniqueNameDeduplicatesCaseInsensitively() {
@@ -219,6 +217,7 @@ public class DownloadSettingsAndBatchExportTest {
             View panel=sheet.getWindow().getDecorView();
             assertNotNull(panel.findViewWithTag("download-ask-single-settings"));
             assertNotNull(panel.findViewWithTag("download-ask-batch-settings"));
+            assertNull(panel.findViewWithTag("download-ask-every-time"));
             assertNotNull(panel.findViewWithTag("save-single-zip"));
             assertNotNull(panel.findViewWithTag("save-single-images"));
             assertNotNull(panel.findViewWithTag("save-batch-images"));
@@ -392,6 +391,87 @@ public class DownloadSettingsAndBatchExportTest {
             assertEquals(Arrays.asList("高等数学-极限/001.png","高等数学-极限/002.png"),entries);
         } finally {
             SlideExporter.cleanup(outDir);
+        }
+    }
+
+    @Test public void batchExportOptionsPureImageAutoSelectsIndividualModeAndUpdatesSubtitles() throws Exception {
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        try {
+            MainActivity activity=controller.get();
+            set(activity,"user",RainApi.object("user_id","u1","name","测试同学"));
+            Field ecField=MainActivity.class.getDeclaredField("exportController");
+            ecField.setAccessible(true);
+            ExportController ec=(ExportController)ecField.get(activity);
+            ec.openBatchExportOptions(Arrays.asList(new BatchSlideExporter.LessonItem("L1","高等数学","第一讲",1000L)));
+            ShadowLooper.idleMainLooper();
+            Dialog dialog=ShadowDialog.getLatestDialog();
+            assertNotNull(dialog);
+            View panel=dialog.getWindow().getDecorView();
+
+            View mergeRow=(View)find(panel,"合并为一个 ZIP").getParent().getParent();
+            View indivRow=(View)find(panel,"逐个保存到目录").getParent().getParent();
+            assertTrue(mergeRow.isSelected());
+            assertFalse(indivRow.isSelected());
+            assertNotNull(find(panel,"所有导出的课件打包合并为单个 ZIP 压缩包"));
+            assertNotNull(find(panel,"每份课件单独保存为独立文件到目标目录"));
+
+            ((View)find(panel,"纯图片保存").getParent().getParent()).performClick();
+            ShadowLooper.idleMainLooper();
+            assertFalse(mergeRow.isSelected());
+            assertTrue(indivRow.isSelected());
+            assertNotNull(find(panel,"按 <课堂名>/001.png 单层分目录打包进单个 ZIP"));
+            assertNotNull(find(panel,"直接按 <目录>/<课堂名>/001.png 保存逐页原图"));
+
+            ((View)find(panel,"PPTX 演示文稿").getParent().getParent()).performClick();
+            ShadowLooper.idleMainLooper();
+            assertNotNull(find(panel,"所有导出的课件打包合并为单个 ZIP 压缩包"));
+            assertNotNull(find(panel,"每份课件单独保存为独立文件到目标目录"));
+            dialog.dismiss();
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test public void readerShowPagePrefetchesAdjacentSlideIntoBitmapCache() throws Exception {
+        ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
+        try {
+            MainActivity activity=controller.get();
+            Field apiField=MainActivity.class.getDeclaredField("api");
+            apiField.setAccessible(true);
+            RainApi oldApi=(RainApi)apiField.get(activity);
+            if(oldApi!=null) oldApi.close();
+            RainApi stub=new RainApi(okhttp3.HttpUrl.get("https://www.yuketang.cn/"),new RainApiTest.Store()) {
+                @Override public byte[] slideImage(JSONObject slide) { return PNG_1X1; }
+            };
+            apiField.set(activity,stub);
+            set(activity,"user",RainApi.object("user_id","u1","name","测试同学"));
+            set(activity,"historyPresentation",RainApi.object(
+                "id","deck-1",
+                "version","v1",
+                "title","预加载测试",
+                "slides",new JSONArray()
+                    .put(RainApi.object("id","s0"))
+                    .put(RainApi.object("id","s1"))
+                    .put(RainApi.object("id","s2"))
+            ));
+            set(activity,"tab",1);
+            set(activity,"dynamicView",3);
+            call(activity,"render");
+
+            Field bmpField=MainActivity.class.getDeclaredField("bitmaps");
+            bmpField.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            android.util.LruCache<String,android.graphics.Bitmap> cache=(android.util.LruCache<String,android.graphics.Bitmap>)bmpField.get(activity);
+            for(int i=0;i<150;i++) {
+                ShadowLooper.idleMainLooper();
+                if(cache.get("deck-1:v1:0")!=null&&cache.get("deck-1:v1:1")!=null) break;
+                Thread.sleep(20);
+            }
+            assertNotNull("current slide should be cached",cache.get("deck-1:v1:0"));
+            assertNotNull("next adjacent slide should be prefetched",cache.get("deck-1:v1:1"));
+            assertNull("non-adjacent slide should not be prefetched",cache.get("deck-1:v1:2"));
+        } finally {
+            controller.destroy();
         }
     }
 
