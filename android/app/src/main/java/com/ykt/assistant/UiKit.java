@@ -124,6 +124,21 @@ final class UiKit {
         return box;
     }
 
+    static LinearLayout compactCard(Context c) {
+        LinearLayout card=column(c);
+        card.setPadding(dp(c,16),dp(c,12),dp(c,16),dp(c,12));
+        card.setBackground(bg(c,WHITE,16,LINE));
+        return card;
+    }
+
+    static void detailLine(Context c,LinearLayout parent,String label,String value) {
+        LinearLayout r=row(c);
+        r.addView(text(c,label,12,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));
+        r.addView(text(c,value,12,INK,true));
+        parent.addView(r,lp(c,-1,-2));
+        gap(c,parent,8);
+    }
+
     static EditText loginField(Context c,String hint,boolean password) {
         EditText field=new EditText(c);
         field.setHint(hint);

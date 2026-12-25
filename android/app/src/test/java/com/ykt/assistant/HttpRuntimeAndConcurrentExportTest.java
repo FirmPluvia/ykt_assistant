@@ -110,7 +110,7 @@ public class HttpRuntimeAndConcurrentExportTest {
         }
     }
 
-    @Test public void slideExporterConcurrentFetchAbortsQuicklyOnCancel() {
+    @Test public void slideExporterConcurrentFetchAbortsQuicklyOnCancel() throws Exception {
         Context context=RuntimeEnvironment.getApplication();
         File folder=new File(context.getCacheDir(),"concurrent-cancel-test-"+System.nanoTime());
         JSONArray slides=new JSONArray();
