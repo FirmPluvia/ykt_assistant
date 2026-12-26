@@ -241,7 +241,9 @@ public class DownloadSettingsAndBatchExportTest {
             assertEquals("Download/雨课堂课件",DownloadSettings.displayPath(appPrefs));
             assertEquals("pptx",DownloadSettings.singleFormat(appPrefs));
             assertTrue(DownloadSettings.batchMerge(appPrefs));
+            assertFalse(DownloadSettings.askBatchSettings(appPrefs));
             sheet.dismiss();
+            DownloadSettings.setAskBatchSettings(appPrefs,true);
 
             // 2. Dynamic feed -> 批量导出 multi-select -> open batch export options
             set(activity,"user",RainApi.object("user_id","u1","name","测试同学"));

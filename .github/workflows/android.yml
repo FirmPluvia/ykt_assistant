@@ -26,7 +26,7 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Cache Robolectric Maven repository
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.m2/repository
           key: robolectric-m2-${{ runner.os }}-${{ hashFiles('android/app/build.gradle*') }}
