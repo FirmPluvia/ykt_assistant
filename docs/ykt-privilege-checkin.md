@@ -16,8 +16,6 @@
 GET https://ykt-privilege-checkin.bystarx.com/api/status
 ```
 
-> 将 `ykt-privilege-checkin.bystarx.com` 替换为实际部署的服务域名。
-
 #### 响应头说明
 
 | 响应头 | 值 | 说明 |
