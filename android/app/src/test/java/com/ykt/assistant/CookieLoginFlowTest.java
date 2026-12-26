@@ -35,7 +35,7 @@ public class CookieLoginFlowTest {
     public static class TestActivity extends MainActivity {
         static MockWebServer[] servers;
         @Override protected void checkForUpdates(boolean manual) {}
-        @Override protected PrivilegeCheckinStatus fetchPrivilegeCheckinStatus() { return null; }
+        @Override protected PrivilegeCheckinStatus.Snapshot fetchPrivilegeCheckinStatus() { return PrivilegeCheckinStatus.errorSnapshot(); }
         @Override protected RainApi createLoginClient(int service,RainApi.CookieStorage storage) throws Exception { return new RainApi(servers[service].url("/"),storage); }
         @Override protected RainApi createStartupApi() throws Exception { return new RainApi(servers[getSharedPreferences("native_preferences",0).getInt("service",0)].url("/"),new SessionVault(this).session()); }
     }
