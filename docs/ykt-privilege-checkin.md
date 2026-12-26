@@ -13,10 +13,10 @@
 ### 获取当前特权签到状态
 
 ```http
-GET https://<your-domain>/api/status
+GET https://ykt-privilege-checkin.bystarx.com/api/status
 ```
 
-> 将 `<your-domain>` 替换为实际部署的服务域名。
+> 将 `ykt-privilege-checkin.bystarx.com` 替换为实际部署的服务域名。
 
 #### 响应头说明
 
@@ -137,7 +137,7 @@ GET https://<your-domain>/api/status
 ### cURL
 
 ```bash
-curl -sS https://<your-domain>/api/status
+curl -sS https://ykt-privilege-checkin.bystarx.com/api/status
 ```
 
 ### JavaScript / TypeScript（Web / Node）
@@ -165,7 +165,7 @@ async function fetchPrivilegeCheckinStatus(baseUrl) {
 
 ```kotlin
 val request = okhttp3.Request.Builder()
-    .url("https://<your-domain>/api/status")
+    .url("https://ykt-privilege-checkin.bystarx.com/api/status")
     .get()
     .build()
 
@@ -181,7 +181,7 @@ okHttpClient.newCall(request).execute().use { response ->
 ```python
 import requests
 
-resp = requests.get("https://<your-domain>/api/status", timeout=10)
+resp = requests.get("https://ykt-privilege-checkin.bystarx.com/api/status", timeout=10)
 resp.raise_for_status()
 data = resp.json()
 print(data["status"], data["available"], data["updatedAt"])
