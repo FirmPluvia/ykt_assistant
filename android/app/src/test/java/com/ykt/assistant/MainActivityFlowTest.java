@@ -620,20 +620,32 @@ public class MainActivityFlowTest {
     @Test public void locationDismissalAlsoClosesRadiusEditor()throws Exception{
         try(MockWebServer server=new MockWebServer()){locationClass(server);server.enqueue(response(locationFixture));call("checkLocation");waitFor(()->!locationBusy());Dialog parent=(Dialog)get("locationDialog");find(parent.getWindow().getDecorView(),"随机 50 米").performLongClick();Dialog child=ShadowDialog.getLatestDialog();parent.dismiss();ShadowLooper.idleMainLooper();assertFalse(child.isShowing());}
     }
-    @Test public void checkinSettingsSupportsSkipConfirmPrivilegedLockAndCustomSource() throws Exception {
+    @Test public void checkinSettingsSupportsSkipConfirmPrivilegedAndShowsDualPrivilegeStatus() throws Exception {
+        PrivilegeCheckinStatus.cache(new PrivilegeCheckinStatus.Snapshot(
+            true,"可用","2026-12-26 07:00:12",
+            new PrivilegeCheckinStatus.EntryStatus("特权入口一",true,"可用","2026-12-26 07:00:05"),
+            new PrivilegeCheckinStatus.EntryStatus("特权入口二",false,"不可用","2026-12-26 07:00:12"),
+            System.currentTimeMillis()
+        ));
         try(MockWebServer server=new MockWebServer()) {
             RainApi owner=installEntryApi(server); call("openCheckinSettings");
             Dialog sheet=ShadowDialog.getLatestDialog(); View view=sheet.getWindow().getDecorView();
             android.widget.CheckBox skip=view.findViewWithTag("checkin-skip-confirm"),priv=view.findViewWithTag("checkin-privileged");
-            EditText source=view.findViewWithTag("checkin-custom-source"); View save=view.findViewWithTag("checkin-save-source"),reset=view.findViewWithTag("checkin-reset-source");
-            assertFalse(skip.isChecked()); assertFalse(priv.isChecked()); assertTrue(source.isEnabled()); assertEquals("21",source.getText().toString());
-            source.setText("35"); save.performClick(); assertEquals(35,owner.checkinSource());
-            priv.setChecked(true); assertEquals(91,owner.checkinSource()); assertEquals("91",source.getText().toString()); assertFalse(source.isEnabled()); assertFalse(save.isEnabled()); assertFalse(reset.isEnabled());
+            assertNull(view.findViewWithTag("checkin-custom-source"));
+            assertNull(view.findViewWithTag("checkin-save-source"));
+            assertEquals("关闭入课二次确认",skip.getText().toString());
+            assertEquals("开启特权签到",priv.getText().toString());
+            assertEquals("可用",((TextView)view.findViewWithTag("checkin-privilege-task1")).getText().toString());
+            assertEquals("不可用",((TextView)view.findViewWithTag("checkin-privilege-task2")).getText().toString());
+            assertFalse(skip.isChecked()); assertFalse(priv.isChecked()); assertEquals(21,owner.checkinSource());
+            priv.setChecked(true); assertEquals(91,owner.checkinSource());
             skip.setChecked(true); sheet.dismiss();
             server.enqueue(response("{\"code\":0,\"data\":{\"lessonToken\":\"ws-direct\"}}").setHeader("set-auth","http-direct"));
             clickClassroom(); waitFor(()->{try{return !(Boolean)get("joining")&&!entryBusy();}catch(Exception e){return false;}});
             JSONObject body=new JSONObject(server.takeRequest().getBody().readUtf8());
             assertEquals(91,body.getInt("source")); assertEquals("lesson",body.getString("lessonId"));
+        } finally {
+            PrivilegeCheckinStatus.clearCache();
         }
     }
     @Test public void entryCardHasHeaderXAndHidesSyncForSingleAccount()throws Exception{

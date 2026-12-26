@@ -44,7 +44,7 @@ public class AiUiTest {
     @Test public void optionalAutoFillSelectsWithoutSubmitting()throws Exception{configure(true);show();click("AI 分析");waitFor(()->find("已自动填入，尚未提交")!=null);assertEquals(java.util.Collections.singleton("B"),q.selected);assertEquals(0,api.submissions);}
     @Test public void changedRoundCancelsAndDiscardsLateSuggestion()throws Exception{configure(true);entered=new CountDownLatch(1);release=new CountDownLatch(1);show();click("AI 分析");assertTrue(entered.await(3,TimeUnit.SECONDS));q.round++;sheet.changed();release.countDown();waitFor(()->find("AI 分析")!=null);for(int i=0;i<10;i++){Thread.sleep(10);ShadowLooper.idleMainLooper();}assertTrue(q.selected.isEmpty());assertEquals(0,api.submissions);}
     @Test public void settingsNeverPrefillStoredKeyAndBlankSavePreservesIt()throws Exception{
-        javax.crypto.KeyGenerator g=javax.crypto.KeyGenerator.getInstance("AES");g.init(128);javax.crypto.SecretKey secret=g.generateKey();AiSettings settings=new AiSettings(activity,new AiSettings.CipherCodec(create->secret));settings.save("https://ai.example/v1","model","saved-private-key",false,false,false,false,()->false);AtomicBoolean saved=new AtomicBoolean();settingsDialog=new AiSettingsDialog(activity,settings,worker,()->saved.set(true));settingsDialog.show();EditText key=root().findViewWithTag("ai-key");assertEquals("",key.getText().toString());assertTrue(key.getHint().toString().contains("已保存"));click("保存 AI 配置");waitFor(saved::get);assertEquals("saved-private-key",settings.read().key);
+        javax.crypto.KeyGenerator g=javax.crypto.KeyGenerator.getInstance("AES");g.init(128);javax.crypto.SecretKey secret=g.generateKey();AiSettings settings=new AiSettings(activity,new AiSettings.CipherCodec(create->secret));settings.save("https://ai.example/v1","model","saved-private-key",false,false,false,false,()->false);AtomicBoolean saved=new AtomicBoolean();settingsDialog=new AiSettingsDialog(activity,settings,worker,()->saved.set(true));settingsDialog.show();EditText key=root().findViewWithTag("ai-key");assertEquals("",key.getText().toString());assertTrue(key.getHint().toString().contains("已保存"));click("保存 AI 配置");click("确认并保存");waitFor(saved::get);assertEquals("saved-private-key",settings.read().key);assertEquals("model",settings.preview().accountStatus());
     }
     @Test public void httpRequiresConfirmationAndIsScopedToTheConfirmedOrigin() throws Exception {
         AiSettings settings=new AiSettings(activity);
@@ -72,6 +72,7 @@ public class AiUiTest {
         click("允许 HTTP");
         click("确认使用 HTTP");
         click("保存 AI 配置");
+        click("确认并保存");
         waitFor(()->settings.preview().configured());
         assertEquals("http://192.168.1.20:8001/v1/chat/completions",settings.read().endpoint.toString());
     }
@@ -124,9 +125,11 @@ public class AiUiTest {
         View protoBtn=root().findViewWithTag("ai-protocol");assertNotNull(protoBtn);protoBtn.performClick();ShadowLooper.idleMainLooper();
         View geminiOpt=root().findViewWithTag("ai-protocol-option:gemini");assertNotNull(geminiOpt);geminiOpt.performClick();ShadowLooper.idleMainLooper();
         ((EditText)root().findViewWithTag("ai-endpoint")).setText("https://generativelanguage.googleapis.com/v1beta");
+        ((EditText)root().findViewWithTag("ai-preset-name-inline")).setText("主力 Gemini");
         ((EditText)root().findViewWithTag("ai-model")).setText("gemini-2.5-flash");
         click("保存 AI 配置");
         waitFor(savedFlag::get);
+        assertEquals("主力 Gemini",settings.preview().accountStatus());
         assertEquals(AiConfig.PROTOCOL_GEMINI,settings.read().protocol);
         assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",settings.read().endpoint.toString());
     }

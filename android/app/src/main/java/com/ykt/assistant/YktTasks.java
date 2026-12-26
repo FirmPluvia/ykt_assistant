@@ -107,6 +107,7 @@ final class YktTasks {
 
         Settings(Context context){prefs=context.getSharedPreferences("ykt_task_server",Context.MODE_PRIVATE);}
         String address(){return prefs.getString("origin","");}
+        boolean configured(){String a=address();return !a.trim().isEmpty()&&hasTokenFor(a);}
         boolean hasTokenFor(String address){
             HttpUrl candidate=HttpUrl.parse(address.trim());
             return candidate!=null&&candidate.isHttps()&&candidate.equals(HttpUrl.parse(address()))

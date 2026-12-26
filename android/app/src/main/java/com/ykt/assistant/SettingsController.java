@@ -22,6 +22,8 @@ final class SettingsController {
         void refreshSettingsIfVisible();
         void toast(String message);
         void startActivityForResult(Intent intent,int requestCode);
+        PrivilegeCheckinStatus.Snapshot cachedPrivilegeStatus();
+        void refreshPrivilegeStatus(boolean force,java.util.function.Consumer<PrivilegeCheckinStatus.Snapshot> onResult);
     }
 
     private final Host host;
@@ -111,77 +113,110 @@ final class SettingsController {
     void openCheckinSettings() {
         Activity a=host.activity();
         SharedPreferences prefs=host.prefs();
-        UiKit.Sheet sheet=UiKit.createSheet(a,"签到与入课设置","自定义入课确认方式与入课签到 source，修改后对后续入课生效。",false);
-        CheckBox skipConfirm=UiKit.checkBox(a,"关闭入课二次确认（无缓存凭证时直接签到入课）",CheckinSettings.skipConfirm(prefs),"checkin-skip-confirm");
+        UiKit.Sheet sheet=UiKit.createSheet(a,"签到与入课设置","配置入课确认方式与特权签到，修改后对后续入课生效。",false);
+        CheckBox skipConfirm=UiKit.checkBox(a,"关闭入课二次确认",CheckinSettings.skipConfirm(prefs),"checkin-skip-confirm");
         skipConfirm.setOnCheckedChangeListener((v,value) -> CheckinSettings.setSkipConfirm(prefs,value));
         sheet.panel.addView(skipConfirm);
-        UiKit.gap(a,sheet.panel,8);
+        UiKit.gap(a,sheet.panel,6);
 
-        CheckBox privileged=UiKit.checkBox(a,"开启特权签到（入课签到固定使用 source=91）",CheckinSettings.privileged(prefs),"checkin-privileged");
+        CheckBox privileged=UiKit.checkBox(a,"开启特权签到",CheckinSettings.privileged(prefs),"checkin-privileged");
         sheet.panel.addView(privileged);
         UiKit.gap(a,sheet.panel,12);
 
-        TextView sourceHint=UiKit.text(a,"",11,UiKit.MUTED,false);
-        sheet.panel.addView(sourceHint);
-        UiKit.gap(a,sheet.panel,6);
+        LinearLayout statusBox=UiKit.column(a);
+        statusBox.setPadding(UiKit.dp(a,14),UiKit.dp(a,12),UiKit.dp(a,14),UiKit.dp(a,12));
+        statusBox.setBackground(UiKit.bg(a,UiKit.WHITE,14,UiKit.LINE));
 
-        EditText sourceInput=UiKit.loginField(a,"自定义入课签到 source（默认 21）",false);
-        sourceInput.setTag("checkin-custom-source");
-        sourceInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        sourceInput.setContentDescription("自定义入课签到 source");
-        sheet.panel.addView(sourceInput,UiKit.lp(a,-1,48));
-        UiKit.gap(a,sheet.panel,8);
+        LinearLayout statusHeader=UiKit.row(a);
+        statusHeader.setGravity(Gravity.CENTER_VERTICAL);
+        statusHeader.addView(UiKit.text(a,"特权签到状态",13,UiKit.INK,true),new LinearLayout.LayoutParams(0,-2,1));
+        TextView refreshBtn=UiKit.text(a,"刷新",12,UiKit.GREEN,true);
+        refreshBtn.setTag("checkin-privilege-refresh");
+        refreshBtn.setPadding(UiKit.dp(a,8),UiKit.dp(a,4),0,UiKit.dp(a,4));
+        statusHeader.addView(refreshBtn);
+        statusBox.addView(statusHeader);
+        UiKit.gap(a,statusBox,8);
 
-        TextView errorLabel=UiKit.text(a,"",12,UiKit.DANGER,false);
-        sheet.panel.addView(errorLabel);
-        UiKit.gap(a,sheet.panel,10);
+        LinearLayout row1=UiKit.row(a);
+        row1.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name1=UiKit.text(a,"特权入口一",12,UiKit.INK,false);
+        row1.addView(name1,new LinearLayout.LayoutParams(0,-2,1));
+        TextView badge1=UiKit.pill(a,"检测中…",UiKit.MUTED,UiKit.BG);
+        badge1.setTag("checkin-privilege-task1");
+        row1.addView(badge1);
+        statusBox.addView(row1);
+        UiKit.gap(a,statusBox,6);
 
-        Button saveSource=UiKit.button(a,"保存 source",true,() -> {});
-        saveSource.setTag("checkin-save-source");
-        sheet.panel.addView(saveSource);
-        UiKit.gap(a,sheet.panel,8);
+        LinearLayout row2=UiKit.row(a);
+        row2.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name2=UiKit.text(a,"特权入口二",12,UiKit.INK,false);
+        row2.addView(name2,new LinearLayout.LayoutParams(0,-2,1));
+        TextView badge2=UiKit.pill(a,"检测中…",UiKit.MUTED,UiKit.BG);
+        badge2.setTag("checkin-privilege-task2");
+        row2.addView(badge2);
+        statusBox.addView(row2);
+        UiKit.gap(a,statusBox,6);
 
-        Button resetSource=UiKit.button(a,"恢复默认 (21)",false,() -> {});
-        resetSource.setTag("checkin-reset-source");
-        sheet.panel.addView(resetSource);
+        TextView updatedLabel=UiKit.text(a,"正在获取状态…",11,UiKit.MUTED,false);
+        updatedLabel.setTag("checkin-privilege-updated");
+        statusBox.addView(updatedLabel);
+        sheet.panel.addView(statusBox,UiKit.lp(a,-1,-2));
 
-        Runnable syncSourceUi=() -> {
-            boolean priv=CheckinSettings.privileged(prefs);
-            sourceInput.setText(String.valueOf(priv?CheckinSettings.PRIVILEGED_SOURCE:CheckinSettings.customSource(prefs)));
-            sourceInput.setEnabled(!priv);
-            saveSource.setEnabled(!priv);
-            resetSource.setEnabled(!priv);
-            errorLabel.setText("");
-            sourceHint.setText(priv?"已开启特权签到，固定使用 source=91（关闭后可修改自定义 source）":"自定义入课签到 source（默认 21，范围 1～9999）");
+        java.util.function.Consumer<PrivilegeCheckinStatus.Snapshot> bindStatus=snap -> {
+            if(snap==null) return;
+            applyEntryBadge(a,name1,badge1,snap.task1,"特权入口一");
+            applyEntryBadge(a,name2,badge2,snap.task2,"特权入口二");
+            updatedLabel.setText(snap.updatedAt!=null&&!snap.updatedAt.isEmpty()?"更新于 "+snap.updatedAt:"状态："+snap.status);
         };
-        syncSourceUi.run();
+
+        PrivilegeCheckinStatus.Snapshot initial=host.cachedPrivilegeStatus();
+        if(initial!=null) bindStatus.accept(initial);
+
+        Runnable triggerFetch=() -> {
+            refreshBtn.setEnabled(false);
+            updatedLabel.setText("正在获取状态…");
+            host.refreshPrivilegeStatus(true,snap -> {
+                if(!sheet.dialog.isShowing()||a.isDestroyed()) return;
+                refreshBtn.setEnabled(true);
+                bindStatus.accept(snap);
+            });
+        };
+        refreshBtn.setOnClickListener(v -> triggerFetch.run());
+
+        host.refreshPrivilegeStatus(false,snap -> {
+            if(!sheet.dialog.isShowing()||a.isDestroyed()) return;
+            refreshBtn.setEnabled(true);
+            bindStatus.accept(snap);
+        });
+
         privileged.setOnCheckedChangeListener((v,value) -> {
             CheckinSettings.setPrivileged(prefs,value);
             RainApi api=host.api();
             if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
-            syncSourceUi.run();
-        });
-        saveSource.setOnClickListener(v -> {
-            if(CheckinSettings.privileged(prefs)) return;
-            int value;
-            try { value=CheckinSettings.parseSource(sourceInput.getText().toString()); } catch(IllegalArgumentException e) { errorLabel.setText(e.getMessage()); return; }
-            CheckinSettings.setCustomSource(prefs,value);
-            RainApi api=host.api();
-            if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
-            errorLabel.setText("");
-            host.toast("入课签到 source 已保存为 "+value);
-        });
-        resetSource.setOnClickListener(v -> {
-            if(CheckinSettings.privileged(prefs)) return;
-            CheckinSettings.resetCustomSource(prefs);
-            RainApi api=host.api();
-            if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
-            syncSourceUi.run();
-            host.toast("已恢复默认入课签到 source (21)");
+            if(value) {
+                PrivilegeCheckinStatus.Snapshot current=host.cachedPrivilegeStatus();
+                if(current!=null&&current.isTask1Unavailable()) host.toast(PrivilegeCheckinStatus.UNAVAILABLE_ALERT);
+            }
         });
         sheet.dialog.setOnDismissListener(d -> host.refreshSettingsIfVisible());
         host.showSheet(sheet);
-        if(sheet.dialog.getWindow()!=null) sheet.dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+
+    private void applyEntryBadge(Activity a,TextView nameView,TextView badgeView,PrivilegeCheckinStatus.EntryStatus entry,String fallbackName) {
+        String label=entry!=null&&entry.name!=null&&!entry.name.isEmpty()?entry.name:fallbackName;
+        String status=entry!=null&&entry.status!=null&&!entry.status.isEmpty()?entry.status:"未检测";
+        nameView.setText(label);
+        badgeView.setText(status);
+        int textColor=UiKit.MUTED,bgColor=UiKit.BG;
+        if(entry!=null&&Boolean.TRUE.equals(entry.available)) {
+            textColor=UiKit.GREEN; bgColor=UiKit.PALE;
+        } else if(entry!=null&&Boolean.FALSE.equals(entry.available)) {
+            textColor=UiKit.DANGER; bgColor=0xfffbeeee;
+        } else if("服务异常".equals(status)) {
+            textColor=0xffb26a00; bgColor=0xfffff4e5;
+        }
+        badgeView.setTextColor(textColor);
+        badgeView.setBackground(UiKit.bg(a,bgColor,10,0));
     }
 
     private Button modeChip(Activity a,String label,String tag,Runnable onClick) {

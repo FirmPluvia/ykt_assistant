@@ -146,6 +146,8 @@ public class MainActivity extends Activity {
             @Override public void refreshSettingsIfVisible() { if(tab==2&&!isDestroyed()) render(); }
             @Override public void toast(String message) { MainActivity.this.toast(message); }
             @Override public void startActivityForResult(Intent intent,int requestCode) { MainActivity.this.startActivityForResult(intent,requestCode); }
+            @Override public PrivilegeCheckinStatus.Snapshot cachedPrivilegeStatus() { return PrivilegeCheckinStatus.cached(); }
+            @Override public void refreshPrivilegeStatus(boolean force,java.util.function.Consumer<PrivilegeCheckinStatus.Snapshot> onResult) { loadPrivilegeCheckinStatus(force,false,onResult); }
         },PICK_DOWNLOAD_DIR);
         exportController=new ExportController(new ExportController.Host() {
             @Override public Activity activity() { return MainActivity.this; }
@@ -414,6 +416,7 @@ public class MainActivity extends Activity {
             api=createStartupApi();
         } catch(Exception e) { vault.clear(); toast("本机会话无法读取，请重新登录"); try { api=configureApi(new RainApi(prefs.getInt("service",0),vault.session())); } catch(Exception ignored) {} }
         restoreStartupSession();
+        checkPrivilegeStatusOnStartup();
     }
     protected RainApi createStartupApi() throws Exception { RainApi current=configureApi(new RainApi(prefs.getInt("service",0),vault.session())); AccountStore.Account saved=accounts.get(accounts.active()); if(!current.hasCookies()&&saved!=null) { current.close(); prefs.edit().putInt("service",saved.service).apply(); return createSavedAccountClient(saved); } return current; }
 
@@ -1122,19 +1125,16 @@ public class MainActivity extends Activity {
         LinearLayout profile=compactCard(),top=row(); TextView avatar=text(user==null?"雨":accountInitial(),18,GREEN,true); avatar.setGravity(Gravity.CENTER); avatar.setBackground(bg(PALE,14,0)); top.addView(avatar,lp(40,40));
         LinearLayout info=column(); info.setPadding(dp(12),0,0,0); info.addView(text(user==null?"尚未登录":user.optString("name","同学"),18,INK,true)); gap(info,4); TextView school=text(user==null?"连接你的雨课堂账号":user.optString("school","雨课堂账号"),11,MUTED,false); school.setSingleLine(true); school.setEllipsize(android.text.TextUtils.TruncateAt.END); info.addView(school); top.addView(info,new LinearLayout.LayoutParams(0,-2,1)); profile.addView(top); gap(profile,12);
         LinearLayout actions=row(); actions.addView(button(user==null?"登录账号":"退出当前账号",user==null,user==null?this::openLogin:this::logout),new LinearLayout.LayoutParams(0,dp(44),1)); LinearLayout.LayoutParams accountParams=new LinearLayout.LayoutParams(0,dp(44),1); accountParams.leftMargin=dp(10); actions.addView(button("账号管理",false,this::openAccountManager),accountParams); profile.addView(actions); addAccountCard(profile);
-        accountSection("请求设置"); LinearLayout ua=compactCard(),uaRow=row(),uaNames=column(); uaNames.addView(text("User-Agent",14,INK,true)); gap(uaNames,4); TextView preview=text(UserAgent.deviceSummary(UserAgent.current(prefs)),11,MUTED,false); preview.setSingleLine(true); preview.setEllipsize(android.text.TextUtils.TruncateAt.END); uaNames.addView(preview); LinearLayout.LayoutParams uaNameParams=new LinearLayout.LayoutParams(0,-2,1); uaNameParams.rightMargin=dp(8); uaRow.addView(uaNames,uaNameParams); TextView editUa=accountAction("修改",this::userAgentSettings); editUa.setContentDescription("修改 User-Agent"); uaRow.addView(editUa,lp(104,44)); ua.addView(uaRow); addAccountCard(ua);
+        accountSection("请求设置");
+        LinearLayout ua=compactCard(),uaRow=row(); uaRow.addView(text("User-Agent",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); TextView editUa=accountAction("修改",this::userAgentSettings); editUa.setContentDescription("修改 User-Agent"); uaRow.addView(editUa,lp(104,44)); ua.addView(uaRow); addAccountCard(ua);
         if(user!=null) { LinearLayout management=compactCard(),line=row(); line.addView(text("Cookie 管理",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); line.addView(accountAction("管理 Cookie",this::openCookieSettings),lp(104,44)); management.addView(line); addAccountCard(management); }
         else { LinearLayout cookieLogin=compactCard(),line=row(); line.addView(text("使用 Cookie",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); line.addView(accountAction("Cookie 登录",this::openCookieLogin),lp(104,44)); cookieLogin.addView(line); addAccountCard(cookieLogin); }
-        LinearLayout checkinCard=compactCard(),checkinRow=row(),checkinNames=column(); checkinNames.addView(text("签到与入课",14,INK,true)); gap(checkinNames,4); TextView checkinSummary=text(CheckinSettings.summary(prefs),11,MUTED,false); checkinSummary.setSingleLine(true); checkinSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); checkinNames.addView(checkinSummary); LinearLayout.LayoutParams checkinNameParams=new LinearLayout.LayoutParams(0,-2,1); checkinNameParams.rightMargin=dp(8); checkinRow.addView(checkinNames,checkinNameParams); TextView editCheckin=accountAction("设置",this::openCheckinSettings); editCheckin.setContentDescription("签到与入课设置"); checkinRow.addView(editCheckin,lp(104,44)); checkinCard.addView(checkinRow); addAccountCard(checkinCard);
+        LinearLayout checkinCard=compactCard(),checkinRow=row(); checkinRow.addView(text("签到与入课",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); TextView editCheckin=accountAction("设置",this::openCheckinSettings); editCheckin.setContentDescription("签到与入课设置"); checkinRow.addView(editCheckin,lp(104,44)); checkinCard.addView(checkinRow); addAccountCard(checkinCard);
         SyncSettings sync=syncSettings();if(sync!=null&&sync.available()){LinearLayout syncCard=compactCard(),syncRow=row();syncRow.addView(text("同步请求",14,INK,true),new LinearLayout.LayoutParams(0,-2,1));syncRow.addView(accountAction("同步设置",this::openSyncSettings),lp(104,44));syncCard.addView(syncRow);addAccountCard(syncCard);}
-        LinearLayout downloadCard=compactCard(),downloadRow=row(),downloadNames=column(); downloadNames.addView(text("保存设置",14,INK,true)); gap(downloadNames,4); TextView downloadSummary=text(DownloadSettings.summary(prefs),11,MUTED,false); downloadSummary.setSingleLine(true); downloadSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); downloadNames.addView(downloadSummary); LinearLayout.LayoutParams downloadNameParams=new LinearLayout.LayoutParams(0,-2,1); downloadNameParams.rightMargin=dp(8); downloadRow.addView(downloadNames,downloadNameParams); TextView editDownload=accountAction("设置保存",this::openDownloadSettings); editDownload.setContentDescription("保存设置"); downloadRow.addView(editDownload,lp(104,44)); downloadCard.addView(downloadRow); addAccountCard(downloadCard);
+        LinearLayout downloadCard=compactCard(),downloadRow=row(); downloadRow.addView(text("保存设置",14,INK,true),new LinearLayout.LayoutParams(0,-2,1)); TextView editDownload=accountAction("设置保存",this::openDownloadSettings); editDownload.setContentDescription("保存设置"); downloadRow.addView(editDownload,lp(104,44)); downloadCard.addView(downloadRow); addAccountCard(downloadCard);
         accountSection("高级服务");
-        LinearLayout aiCard=compactCard(),aiRow=row(),aiNames=column(); aiNames.addView(text("AI 答题",14,INK,true)); gap(aiNames,4); TextView aiSummary=text(new AiSettings(this).preview().summary(),11,MUTED,false); aiSummary.setSingleLine(true); aiSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); aiNames.addView(aiSummary); aiRow.addView(aiNames,new LinearLayout.LayoutParams(0,-2,1)); aiRow.addView(accountAction("配置 AI",this::openAiSettings),lp(104,44)); aiCard.addView(aiRow); addAccountCard(aiCard);
-        LinearLayout taskCard=compactCard(),taskRow=row();
-        taskRow.addView(text("定时签到",14,INK,true),new LinearLayout.LayoutParams(0,-2,1));
-        taskRow.addView(accountAction("管理任务",this::openTaskSettings),lp(104,44));
-        taskCard.addView(taskRow);
-        addAccountCard(taskCard);
+        LinearLayout aiCard=compactCard(),aiRow=row(),aiNames=column(); aiNames.addView(text("AI 答题",14,INK,true)); gap(aiNames,4); TextView aiSummary=text(new AiSettings(this).preview().accountStatus(),11,MUTED,false); aiSummary.setSingleLine(true); aiSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); aiNames.addView(aiSummary); aiRow.addView(aiNames,new LinearLayout.LayoutParams(0,-2,1)); aiRow.addView(accountAction("配置 AI",this::openAiSettings),lp(104,44)); aiCard.addView(aiRow); addAccountCard(aiCard);
+        LinearLayout taskCard=compactCard(),taskRow=row(),taskNames=column(); taskNames.addView(text("定时签到",14,INK,true)); gap(taskNames,4); TextView taskSummary=text(new YktTasks.Settings(this).configured()?"已配置":"未配置",11,MUTED,false); taskSummary.setSingleLine(true); taskSummary.setEllipsize(android.text.TextUtils.TruncateAt.END); taskNames.addView(taskSummary); taskRow.addView(taskNames,new LinearLayout.LayoutParams(0,-2,1)); taskRow.addView(accountAction("管理任务",this::openTaskSettings),lp(104,44)); taskCard.addView(taskRow); addAccountCard(taskCard);
         accountSection("使用小提示"); LinearLayout guide=compactCard(); guideRow(guide,"01","连接账号","支持二维码、账号密码、短信及 Cookie 登录"); guideRow(guide,"02","确认签到与入课","点击查看课堂以签到入课或使用课堂ID/扫码签到入课"); guideRow(guide,"03","AI答题","配置AI答题的API接口与Key，随后可在答题时使用AI辅助分析"); guideRow(guide,"04","保存课件","支持图片版 PPTX、图片 ZIP、单页保存及动态页批量导出"); addAccountCard(guide);
         accountSection("关于应用"); LinearLayout about=compactCard(),aboutRow=row(); aboutRow.addView(text("作者 FirmPluvia",13,INK,true),new LinearLayout.LayoutParams(0,-2,1)); aboutRow.addView(accountAction("项目主页",() -> openWeb(PROJECT_URL)),lp(88,44)); about.addView(aboutRow); addAccountCard(about);
         TextView foot=text("雨课堂助手 "+BuildConfig.VERSION_NAME,10,MUTED,false); foot.setGravity(Gravity.CENTER); body.addView(foot);
@@ -1157,6 +1157,39 @@ public class MainActivity extends Activity {
     private void openCookieLogin() { authController.openCookieLogin(); }
     private void userAgentSettings() { settingsController.openUserAgentSettings(); }
     private void openCheckinSettings() { settingsController.openCheckinSettings(); }
+    protected PrivilegeCheckinStatus.Snapshot fetchPrivilegeCheckinStatus() throws Exception { return PrivilegeCheckinStatus.fetch(); }
+    private void checkPrivilegeStatusOnStartup() {
+        if(!CheckinSettings.privileged(prefs)) return;
+        loadPrivilegeCheckinStatus(true,true,null);
+    }
+    private void loadPrivilegeCheckinStatus(boolean force,boolean alertIfUnavailable,java.util.function.Consumer<PrivilegeCheckinStatus.Snapshot> onResult) {
+        PrivilegeCheckinStatus.Snapshot existing=PrivilegeCheckinStatus.cached();
+        if(!force&&existing!=null&&existing.isFresh(System.currentTimeMillis())) {
+            if(onResult!=null) onResult.accept(existing);
+            return;
+        }
+        workers.execute(() -> {
+            PrivilegeCheckinStatus.Snapshot snap;
+            try { snap=fetchPrivilegeCheckinStatus(); } catch(Exception ignored) { snap=PrivilegeCheckinStatus.errorSnapshot(); }
+            if(snap==null) snap=PrivilegeCheckinStatus.errorSnapshot();
+            final PrivilegeCheckinStatus.Snapshot result=snap;
+            ui.post(() -> {
+                if(isDestroyed()||isFinishing()) return;
+                if(onResult!=null) onResult.accept(result);
+                if(alertIfUnavailable&&CheckinSettings.privileged(prefs)&&result.isTask1Unavailable()) {
+                    showPrivilegeUnavailableAlert();
+                }
+            });
+        });
+    }
+    private void showPrivilegeUnavailableAlert() {
+        toast(PrivilegeCheckinStatus.UNAVAILABLE_ALERT);
+        UiKit.Sheet sheet=createSheet(PrivilegeCheckinStatus.UNAVAILABLE_ALERT,"特权入口一当前不可用，请检查签到设置或切换为普通签到。",false);
+        sheet.panel.addView(button("前往签到设置",true,() -> { sheet.dialog.dismiss(); openCheckinSettings(); }));
+        gap(sheet.panel,8);
+        sheet.panel.addView(button("知道了",false,() -> sheet.dialog.dismiss()));
+        showSheet(sheet);
+    }
     private void openDownloadSettings() { settingsController.openDownloadSettings(); }
     private void guideRow(LinearLayout parent,String number,String title,String description) { if(parent.getChildCount()>0) gap(parent,12); LinearLayout r=row(); r.setGravity(Gravity.TOP); r.addView(pill(number,GREEN,PALE)); LinearLayout details=column(); details.setPadding(dp(12),0,0,0); details.addView(text(title,13,INK,true)); gap(details,4); details.addView(text(description,11,MUTED,false)); r.addView(details,new LinearLayout.LayoutParams(0,-2,1)); parent.addView(r); }
     private void logout() {
