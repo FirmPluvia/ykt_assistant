@@ -130,7 +130,17 @@ final class AiSettingsDialog {
         toggleRow.addView(image,new LinearLayout.LayoutParams(0,-2,1));
         root.addView(toggleRow);
 
-        CheckBox auto=check(root,"分析完成后自动填入答案",state.autoFill);
+        CheckBox auto=check(root,"分析完成后自动填入答案",state.autoFill);auto.setTag("ai-auto-fill");
+        CheckBox autoSubmitAfterFill=check(null,"分析填入后自动提交",state.autoSubmitAfterFill);autoSubmitAfterFill.setTag("ai-auto-submit-after-fill");
+        LinearLayout.LayoutParams lpSubFill=new LinearLayout.LayoutParams(-1,-2);lpSubFill.leftMargin=dp(18);
+        root.addView(autoSubmitAfterFill,lpSubFill);
+        Runnable syncAutoFillUi=()->{
+            boolean on=auto.isChecked();
+            autoSubmitAfterFill.setVisibility(on?View.VISIBLE:View.GONE);
+            if(!on&&autoSubmitAfterFill.isChecked()) autoSubmitAfterFill.setChecked(false);
+        };
+        auto.setOnCheckedChangeListener((v,c)->syncAutoFillUi.run());
+        syncAutoFillUi.run();
         CheckBox autoSubmit=check(root,"开放后自动提交",state.autoSubmit);autoSubmit.setTag("ai-auto-submit");
 
         final String[] delayMode={state.autoSubmitMode};
@@ -233,7 +243,7 @@ final class AiSettingsDialog {
 
         java.util.function.Consumer<String> commitSave=presetName->{
             String proto=selectedProtocol[0],address=endpoint.getText().toString(),name=model.getText().toString(),secret=key.getText().toString();
-            boolean clearKey=false,jsonMode=true,attach=image.isChecked(),fill=auto.isChecked(),autoSub=autoSubmit.isChecked();
+            boolean clearKey=false,jsonMode=true,attach=image.isChecked(),fill=auto.isChecked(),autoSubAfterFill=fill&&autoSubmitAfterFill.isChecked(),autoSub=autoSubmit.isChecked();
             String dMode=delayMode[0],approved=httpConsent.approval();
             int dSec,dPct;
             try{
@@ -247,6 +257,7 @@ final class AiSettingsDialog {
                 String failure=null;
                 try{
                     settings.saveActivePreset(activePresetId,presetName,proto,address,name,secret,clearKey,jsonMode,attach,fill,approved,()->activity.isDestroyed()||activity.isFinishing());
+                    settings.saveAutoSubmitAfterFill(autoSubAfterFill);
                     settings.saveAutoSubmit(autoSub,dMode,dSec,dPct);
                 }catch(Exception e){failure=e.getMessage();}
                 String result=failure;

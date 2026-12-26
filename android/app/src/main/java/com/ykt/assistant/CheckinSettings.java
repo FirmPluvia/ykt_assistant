@@ -8,9 +8,9 @@ final class CheckinSettings {
     static final String SKIP_CONFIRM_KEY="checkin_skip_confirm";
     static final String PRIVILEGED_KEY="checkin_privileged";
     private CheckinSettings() {}
-    static boolean skipConfirm(SharedPreferences prefs) { return prefs!=null&&prefs.getBoolean(SKIP_CONFIRM_KEY,false); }
+    static boolean skipConfirm(SharedPreferences prefs) { return prefs==null||prefs.getBoolean(SKIP_CONFIRM_KEY,true); }
     static void setSkipConfirm(SharedPreferences prefs,boolean value) { prefs.edit().putBoolean(SKIP_CONFIRM_KEY,value).apply(); }
-    static boolean privileged(SharedPreferences prefs) { return prefs!=null&&prefs.getBoolean(PRIVILEGED_KEY,false); }
+    static boolean privileged(SharedPreferences prefs) { return prefs==null||prefs.getBoolean(PRIVILEGED_KEY,true); }
     static void setPrivileged(SharedPreferences prefs,boolean value) { prefs.edit().putBoolean(PRIVILEGED_KEY,value).apply(); }
     static int effectiveSource(SharedPreferences prefs) { return privileged(prefs)?PRIVILEGED_SOURCE:DEFAULT_SOURCE; }
     static String summary(SharedPreferences prefs) {

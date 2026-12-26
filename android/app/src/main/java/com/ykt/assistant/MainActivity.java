@@ -1175,8 +1175,13 @@ public class MainActivity extends Activity {
             final PrivilegeCheckinStatus.Snapshot result=snap;
             ui.post(() -> {
                 if(isDestroyed()||isFinishing()) return;
+                boolean wasPrivileged=CheckinSettings.privileged(prefs);
+                if(result.isTask1Unavailable()&&wasPrivileged) {
+                    CheckinSettings.setPrivileged(prefs,false);
+                    if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
+                }
                 if(onResult!=null) onResult.accept(result);
-                if(alertIfUnavailable&&CheckinSettings.privileged(prefs)&&result.isTask1Unavailable()) {
+                if(alertIfUnavailable&&wasPrivileged&&result.isTask1Unavailable()) {
                     showPrivilegeUnavailableAlert();
                 }
             });
@@ -1184,7 +1189,7 @@ public class MainActivity extends Activity {
     }
     private void showPrivilegeUnavailableAlert() {
         toast(PrivilegeCheckinStatus.UNAVAILABLE_ALERT);
-        UiKit.Sheet sheet=createSheet(PrivilegeCheckinStatus.UNAVAILABLE_ALERT,"特权入口一当前不可用，请检查签到设置或切换为普通签到。",false);
+        UiKit.Sheet sheet=createSheet(PrivilegeCheckinStatus.UNAVAILABLE_ALERT,"特权入口一当前不可用，已自动关闭特权签到。",false);
         sheet.panel.addView(button("前往签到设置",true,() -> { sheet.dialog.dismiss(); openCheckinSettings(); }));
         gap(sheet.panel,8);
         sheet.panel.addView(button("知道了",false,() -> sheet.dialog.dismiss()));

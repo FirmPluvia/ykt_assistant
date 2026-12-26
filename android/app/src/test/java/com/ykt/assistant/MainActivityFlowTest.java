@@ -40,12 +40,19 @@ import static org.junit.Assert.*;
 public class MainActivityFlowTest {
     private ActivityController<? extends MainActivity> controller;
     public static class TestActivity extends MainActivity {
-        @Override protected void checkForUpdates(boolean manual) {}  }
+        @Override protected void checkForUpdates(boolean manual) {}
+        @Override protected PrivilegeCheckinStatus.Snapshot fetchPrivilegeCheckinStatus() {
+            return new PrivilegeCheckinStatus.Snapshot(true,"可用","2026-12-26 07:00:00",
+                new PrivilegeCheckinStatus.EntryStatus("特权入口一",true,"可用","2026-12-26 07:00:00"),
+                new PrivilegeCheckinStatus.EntryStatus("特权入口二",true,"可用","2026-12-26 07:00:00"),
+                System.currentTimeMillis());
+        }
+    }
     private MainActivity activity;
     @Before public void create() {
         Context app=RuntimeEnvironment.getApplication();
         app.getSharedPreferences("native_session",0).edit().clear().commit();
-        app.getSharedPreferences("native_preferences",0).edit().clear().commit();app.getSharedPreferences("saved_accounts",0).edit().clear().commit();app.getSharedPreferences("request_sync",0).edit().clear().commit();
+        android.content.SharedPreferences np=app.getSharedPreferences("native_preferences",0); np.edit().clear().commit(); CheckinSettings.setSkipConfirm(np,false); CheckinSettings.setPrivileged(np,false); app.getSharedPreferences("saved_accounts",0).edit().clear().commit();app.getSharedPreferences("request_sync",0).edit().clear().commit();
         controller=Robolectric.buildActivity(TestActivity.class).setup(); activity=controller.get(); ShadowLooper.idleMainLooper();
     }
     @After public void destroy() { if(controller!=null) controller.pause().stop().destroy(); ShadowLooper.idleMainLooper(); }

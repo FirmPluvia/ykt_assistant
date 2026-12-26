@@ -31,8 +31,8 @@ final class AiSettings {
         public String decrypt(String encrypted)throws Exception{String[] parts=encrypted.split(":",-1);if(parts.length!=2)throw new Exception();Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,source.key(false),new GCMParameterSpec(128,Base64.getDecoder().decode(parts[0])));return new String(c.doFinal(Base64.getDecoder().decode(parts[1])),java.nio.charset.StandardCharsets.UTF_8);}
     }
     static final class Preview {
-        final String protocol,endpoint,model,httpApproval,autoSubmitMode,activePresetId,activePresetName;final boolean hasKey,jsonMode,includeImage,autoFill,autoSubmit;final int autoSubmitSeconds,autoSubmitPercent;final long revision;
-        Preview(SharedPreferences p){protocol=AiConfig.normalizeProtocol(p.getString("protocol",AiConfig.PROTOCOL_OPENAI));endpoint=p.getString("endpoint","");httpApproval=p.getString("http_origin","");model=p.getString("model","");hasKey=!p.getString("encrypted_key","").isEmpty();jsonMode=true;includeImage=p.getBoolean("include_image",false);autoFill=p.getBoolean("auto_fill",false);autoSubmit=p.getBoolean("auto_submit",false);autoSubmitMode=normalizeAutoSubmitMode(p.getString("auto_submit_mode",AUTO_DELAY_FIXED));autoSubmitSeconds=clampFixedSeconds(p.getInt("auto_submit_seconds",DEFAULT_AUTO_DELAY_SECONDS));autoSubmitPercent=clampPercent(p.getInt("auto_submit_percent",DEFAULT_AUTO_DELAY_PERCENT));activePresetId=p.getString("active_preset_id","");activePresetName=p.getString("active_preset_name","");revision=p.getLong("revision",0);}
+        final String protocol,endpoint,model,httpApproval,autoSubmitMode,activePresetId,activePresetName;final boolean hasKey,jsonMode,includeImage,autoFill,autoSubmitAfterFill,autoSubmit;final int autoSubmitSeconds,autoSubmitPercent;final long revision;
+        Preview(SharedPreferences p){protocol=AiConfig.normalizeProtocol(p.getString("protocol",AiConfig.PROTOCOL_OPENAI));endpoint=p.getString("endpoint","");httpApproval=p.getString("http_origin","");model=p.getString("model","");hasKey=!p.getString("encrypted_key","").isEmpty();jsonMode=true;includeImage=p.getBoolean("include_image",false);autoFill=p.getBoolean("auto_fill",true);autoSubmitAfterFill=autoFill&&p.getBoolean("auto_submit_after_fill",false);autoSubmit=p.getBoolean("auto_submit",false);autoSubmitMode=normalizeAutoSubmitMode(p.getString("auto_submit_mode",AUTO_DELAY_FIXED));autoSubmitSeconds=clampFixedSeconds(p.getInt("auto_submit_seconds",DEFAULT_AUTO_DELAY_SECONDS));autoSubmitPercent=clampPercent(p.getInt("auto_submit_percent",DEFAULT_AUTO_DELAY_PERCENT));activePresetId=p.getString("active_preset_id","");activePresetName=p.getString("active_preset_name","");revision=p.getLong("revision",0);}
         boolean configured(){return !endpoint.isEmpty()&&!model.isEmpty();}
         String accountStatus(){if(!configured())return "未配置";return activePresetName.isEmpty()?"已配置":activePresetName;}
         String summary(){if(!configured())return "未配置接口与模型";try{return model+" · "+AiConfig.protocolShortLabel(protocol)+" · "+new AiConfig(protocol,endpoint,model,"",jsonMode,includeImage,autoFill,httpApproval).origin();}catch(IllegalArgumentException e){return "配置无效，请重新设置";}}
@@ -191,6 +191,9 @@ final class AiSettings {
         else delayMs=clampFixedSeconds(fixedSeconds)*1000L;
         if(remainingMs>=0){long safeCap=remainingMs>2000L?remainingMs-2000L:0L;delayMs=Math.min(delayMs,safeCap);}
         return Math.max(0L,delayMs);
+    }
+    void saveAutoSubmitAfterFill(boolean enabled){
+        synchronized(LOCK){prefs.edit().putBoolean("auto_submit_after_fill",enabled).apply();}
     }
     void saveAutoSubmit(boolean enabled,String mode,int seconds,int percent){
         synchronized(LOCK){prefs.edit().putBoolean("auto_submit",enabled).putString("auto_submit_mode",normalizeAutoSubmitMode(mode)).putInt("auto_submit_seconds",clampFixedSeconds(seconds)).putInt("auto_submit_percent",clampPercent(percent)).apply();}

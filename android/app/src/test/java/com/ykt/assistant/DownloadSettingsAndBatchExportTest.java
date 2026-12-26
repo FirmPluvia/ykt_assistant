@@ -53,7 +53,7 @@ public class DownloadSettingsAndBatchExportTest {
         assertEquals("Download/雨课堂课件",DownloadSettings.displayPath(prefs));
         assertTrue(DownloadSettings.summary(prefs).startsWith("Download/雨课堂课件"));
         assertTrue(DownloadSettings.askSingleSettings(prefs));
-        assertTrue(DownloadSettings.askBatchSettings(prefs));
+        assertFalse(DownloadSettings.askBatchSettings(prefs));
         assertEquals("pptx",DownloadSettings.singleFormat(prefs));
         assertEquals("pptx",DownloadSettings.batchFormat(prefs));
         assertTrue(DownloadSettings.batchMerge(prefs));
@@ -395,7 +395,9 @@ public class DownloadSettingsAndBatchExportTest {
     }
 
     @Test public void batchExportOptionsPureImageAutoSelectsIndividualModeAndUpdatesSubtitles() throws Exception {
-        RuntimeEnvironment.getApplication().getSharedPreferences("native_preferences",0).edit().clear().commit();
+        android.content.SharedPreferences np=RuntimeEnvironment.getApplication().getSharedPreferences("native_preferences",0);
+        np.edit().clear().commit();
+        DownloadSettings.setAskBatchSettings(np,true);
         ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup();
         try {
             MainActivity activity=controller.get();

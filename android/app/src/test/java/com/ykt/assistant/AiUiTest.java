@@ -163,4 +163,29 @@ public class AiUiTest {
         ShadowLooper.idleMainLooper(35,TimeUnit.SECONDS);
         assertEquals(0,api.submissions);assertFalse(q.submitted);
     }
+    @Test public void autoFillDefaultsOnAndAutoSubmitAfterFillVisibilityAndExecutionWork() throws Exception {
+        AiSettings settings=new AiSettings(activity);
+        assertTrue(settings.preview().autoFill);
+        assertFalse(settings.preview().autoSubmitAfterFill);
+        settingsDialog=new AiSettingsDialog(activity,settings,worker,()->{});
+        settingsDialog.show();
+        android.widget.CheckBox fillBox=root().findViewWithTag("ai-auto-fill");
+        android.widget.CheckBox subFillBox=root().findViewWithTag("ai-auto-submit-after-fill");
+        assertNotNull(fillBox); assertNotNull(subFillBox);
+        assertTrue(fillBox.isChecked());
+        assertEquals(View.VISIBLE,subFillBox.getVisibility());
+        fillBox.setChecked(false); ShadowLooper.idleMainLooper();
+        assertEquals(View.GONE,subFillBox.getVisibility());
+        fillBox.setChecked(true); ShadowLooper.idleMainLooper();
+        assertEquals(View.VISIBLE,subFillBox.getVisibility());
+        settingsDialog.close();
+
+        configure(true);
+        settings.saveAutoSubmitAfterFill(true);
+        show();
+        click("AI 分析");
+        waitFor(()->q.submitted);
+        assertEquals(java.util.Collections.singleton("B"),q.selected);
+        assertEquals(1,api.submissions);
+    }
 }

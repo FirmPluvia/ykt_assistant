@@ -439,7 +439,7 @@ final class ExportController {
         SharedPreferences prefs=host.prefs();
         final RainApi owner=host.api();
         final int account=host.accountEpoch();
-        if(!DownloadSettings.askBatchSettings(prefs)&&DownloadSettings.hasBatchDefaults(prefs)) {
+        if(!DownloadSettings.askBatchSettings(prefs)) {
             startBatchExport(owner,account,items,DownloadSettings.batchFormat(prefs),DownloadSettings.batchMerge(prefs),null);
             return;
         }

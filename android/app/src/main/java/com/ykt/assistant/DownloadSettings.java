@@ -110,7 +110,7 @@ final class DownloadSettings {
     }
 
     static boolean askBatchSettings(SharedPreferences prefs) {
-        return prefs==null||prefs.getBoolean(KEY_ASK_BATCH_SETTINGS,true);
+        return prefs!=null&&prefs.getBoolean(KEY_ASK_BATCH_SETTINGS,false);
     }
 
     static String singleFormat(SharedPreferences prefs) {

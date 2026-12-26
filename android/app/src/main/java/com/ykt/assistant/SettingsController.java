@@ -167,6 +167,12 @@ final class SettingsController {
             applyEntryBadge(a,name1,badge1,snap.task1,"特权入口一");
             applyEntryBadge(a,name2,badge2,snap.task2,"特权入口二");
             updatedLabel.setText(snap.updatedAt!=null&&!snap.updatedAt.isEmpty()?"更新于 "+snap.updatedAt:"状态："+snap.status);
+            if(snap.isTask1Unavailable()&&(CheckinSettings.privileged(prefs)||privileged.isChecked())) {
+                CheckinSettings.setPrivileged(prefs,false);
+                RainApi api=host.api();
+                if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
+                privileged.setChecked(false);
+            }
         };
 
         PrivilegeCheckinStatus.Snapshot initial=host.cachedPrivilegeStatus();
@@ -190,13 +196,20 @@ final class SettingsController {
         });
 
         privileged.setOnCheckedChangeListener((v,value) -> {
+            if(value) {
+                PrivilegeCheckinStatus.Snapshot current=host.cachedPrivilegeStatus();
+                if(current!=null&&current.isTask1Unavailable()) {
+                    CheckinSettings.setPrivileged(prefs,false);
+                    RainApi api=host.api();
+                    if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
+                    privileged.setChecked(false);
+                    host.toast(PrivilegeCheckinStatus.UNAVAILABLE_ALERT);
+                    return;
+                }
+            }
             CheckinSettings.setPrivileged(prefs,value);
             RainApi api=host.api();
             if(api!=null&&!api.isClosed()) api.setCheckinSource(CheckinSettings.effectiveSource(prefs));
-            if(value) {
-                PrivilegeCheckinStatus.Snapshot current=host.cachedPrivilegeStatus();
-                if(current!=null&&current.isTask1Unavailable()) host.toast(PrivilegeCheckinStatus.UNAVAILABLE_ALERT);
-            }
         });
         sheet.dialog.setOnDismissListener(d -> host.refreshSettingsIfVisible());
         host.showSheet(sheet);
@@ -237,90 +250,91 @@ final class SettingsController {
     void openDownloadSettings() {
         Activity a=host.activity();
         SharedPreferences prefs=host.prefs();
-        UiKit.Sheet sheet=UiKit.createSheet(a,"保存设置","自定义默认保存方式、保存路径及下载前询问策略，默认保存到 Download/雨课堂课件。",false);
+        UiKit.Sheet sheet=UiKit.createSheet(a,"保存设置","默认保存到 Download/雨课堂课件，可在下方自定义格式与路径。",false);
+        sheet.panel.setPadding(UiKit.dp(a,16),UiKit.dp(a,12),UiKit.dp(a,16),UiKit.dp(a,14));
 
         CheckBox askSingle=UiKit.checkBox(a,"单份下载前每次询问保存设置",DownloadSettings.askSingleSettings(prefs),"download-ask-single-settings");
+        askSingle.setMinHeight(UiKit.dp(a,34)); askSingle.setMinimumHeight(UiKit.dp(a,34));
         sheet.panel.addView(askSingle);
-        UiKit.gap(a,sheet.panel,4);
 
         CheckBox askBatch=UiKit.checkBox(a,"批量下载前每次询问保存设置",DownloadSettings.askBatchSettings(prefs),"download-ask-batch-settings");
+        askBatch.setMinHeight(UiKit.dp(a,34)); askBatch.setMinimumHeight(UiKit.dp(a,34));
         sheet.panel.addView(askBatch);
-        UiKit.gap(a,sheet.panel,12);
-
-        sheet.panel.addView(UiKit.text(a,"自定义默认保存方式",12,UiKit.INK,true));
-        UiKit.gap(a,sheet.panel,8);
+        UiKit.gap(a,sheet.panel,6);
 
         sheet.panel.addView(UiKit.text(a,"单份课件默认格式",11,UiKit.MUTED,false));
-        UiKit.gap(a,sheet.panel,6);
+        UiKit.gap(a,sheet.panel,4);
         LinearLayout singleRow=UiKit.row(a);
         Button singlePptx=modeChip(a,"PPTX","save-single-pptx",() -> {});
         Button singleZip=modeChip(a,"ZIP","save-single-zip",() -> {});
         Button singleImages=modeChip(a,"纯图片","save-single-images",() -> {});
-        singleRow.addView(singlePptx,new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1));
-        LinearLayout.LayoutParams sMidLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1); sMidLp.leftMargin=UiKit.dp(a,6);
+        singleRow.addView(singlePptx,new LinearLayout.LayoutParams(0,UiKit.dp(a,34),1));
+        LinearLayout.LayoutParams sMidLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,34),1); sMidLp.leftMargin=UiKit.dp(a,6);
         singleRow.addView(singleZip,sMidLp);
-        LinearLayout.LayoutParams sRightLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1); sRightLp.leftMargin=UiKit.dp(a,6);
+        LinearLayout.LayoutParams sRightLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,34),1); sRightLp.leftMargin=UiKit.dp(a,6);
         singleRow.addView(singleImages,sRightLp);
         sheet.panel.addView(singleRow,UiKit.lp(a,-1,-2));
-        UiKit.gap(a,sheet.panel,10);
+        UiKit.gap(a,sheet.panel,6);
 
         sheet.panel.addView(UiKit.text(a,"批量导出默认格式",11,UiKit.MUTED,false));
-        UiKit.gap(a,sheet.panel,6);
+        UiKit.gap(a,sheet.panel,4);
         LinearLayout batchFmtRow=UiKit.row(a);
         Button batchPptx=modeChip(a,"PPTX","save-batch-pptx",() -> {});
         Button batchZip=modeChip(a,"ZIP","save-batch-zip",() -> {});
         Button batchImages=modeChip(a,"纯图片","save-batch-images",() -> {});
-        batchFmtRow.addView(batchPptx,new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1));
-        LinearLayout.LayoutParams bMidLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1); bMidLp.leftMargin=UiKit.dp(a,6);
+        batchFmtRow.addView(batchPptx,new LinearLayout.LayoutParams(0,UiKit.dp(a,34),1));
+        LinearLayout.LayoutParams bMidLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,34),1); bMidLp.leftMargin=UiKit.dp(a,6);
         batchFmtRow.addView(batchZip,bMidLp);
-        LinearLayout.LayoutParams bRightLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1); bRightLp.leftMargin=UiKit.dp(a,6);
+        LinearLayout.LayoutParams bRightLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,34),1); bRightLp.leftMargin=UiKit.dp(a,6);
         batchFmtRow.addView(batchImages,bRightLp);
         sheet.panel.addView(batchFmtRow,UiKit.lp(a,-1,-2));
-        UiKit.gap(a,sheet.panel,10);
+        UiKit.gap(a,sheet.panel,6);
 
         sheet.panel.addView(UiKit.text(a,"批量导出默认打包方式",11,UiKit.MUTED,false));
-        UiKit.gap(a,sheet.panel,6);
+        UiKit.gap(a,sheet.panel,4);
         LinearLayout batchModeRow=UiKit.row(a);
         Button batchMerge=modeChip(a,"合并为一个 ZIP","save-batch-merge",() -> {});
         Button batchIndiv=modeChip(a,"逐个保存到目录","save-batch-indiv",() -> {});
-        batchModeRow.addView(batchMerge,new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1));
-        LinearLayout.LayoutParams rightLp3=new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1); rightLp3.leftMargin=UiKit.dp(a,8);
+        batchModeRow.addView(batchMerge,new LinearLayout.LayoutParams(0,UiKit.dp(a,34),1));
+        LinearLayout.LayoutParams rightLp3=new LinearLayout.LayoutParams(0,UiKit.dp(a,34),1); rightLp3.leftMargin=UiKit.dp(a,6);
         batchModeRow.addView(batchIndiv,rightLp3);
         sheet.panel.addView(batchModeRow,UiKit.lp(a,-1,-2));
-        UiKit.gap(a,sheet.panel,14);
-
-        sheet.panel.addView(UiKit.text(a,"默认保存路径",12,UiKit.INK,true));
-        UiKit.gap(a,sheet.panel,6);
-        TextView currentPath=UiKit.text(a,"",12,UiKit.GREEN,true);
-        currentPath.setTag("download-current-path");
-        sheet.panel.addView(currentPath);
         UiKit.gap(a,sheet.panel,8);
 
-        sheet.panel.addView(UiKit.text(a,"Download 下的默认子目录",11,UiKit.MUTED,false));
+        TextView currentPath=UiKit.text(a,"",11,UiKit.GREEN,true);
+        currentPath.setTag("download-current-path");
+        sheet.panel.addView(currentPath);
         UiKit.gap(a,sheet.panel,6);
-        EditText subDirInput=UiKit.loginField(a,"例如：雨课堂课件 或 雨课堂课件/高数",false);
+
+        LinearLayout subDirRow=UiKit.row(a);
+        EditText subDirInput=UiKit.loginField(a,"Download 下的默认子目录",false);
         subDirInput.setTag("download-subdir-input");
         subDirInput.setContentDescription("默认下载子目录");
-        sheet.panel.addView(subDirInput,UiKit.lp(a,-1,48));
-        UiKit.gap(a,sheet.panel,10);
-
+        subDirRow.addView(subDirInput,new LinearLayout.LayoutParams(0,UiKit.dp(a,40),1));
         Button saveSubDir=UiKit.button(a,"保存默认子目录",true,() -> {});
         saveSubDir.setTag("download-save-subdir");
-        sheet.panel.addView(saveSubDir);
-        UiKit.gap(a,sheet.panel,10);
+        saveSubDir.setTextSize(12);
+        LinearLayout.LayoutParams saveSubLp=new LinearLayout.LayoutParams(UiKit.dp(a,112),UiKit.dp(a,40)); saveSubLp.leftMargin=UiKit.dp(a,6);
+        subDirRow.addView(saveSubDir,saveSubLp);
+        sheet.panel.addView(subDirRow,UiKit.lp(a,-1,-2));
+        UiKit.gap(a,sheet.panel,8);
 
+        LinearLayout bottomRow=UiKit.row(a);
         Button pickTree=UiKit.button(a,"选择自定义目录",false,() -> {
             Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             try { host.startActivityForResult(pick,pickDownloadDirRequestCode); } catch(Exception e) { host.toast("未找到系统目录选择器"); }
         });
         pickTree.setTag("download-pick-tree");
-        sheet.panel.addView(pickTree);
-        UiKit.gap(a,sheet.panel,10);
+        pickTree.setTextSize(12);
+        bottomRow.addView(pickTree,new LinearLayout.LayoutParams(0,UiKit.dp(a,38),1));
 
         Button resetPath=UiKit.button(a,"恢复默认设置",false,() -> {});
         resetPath.setTag("download-reset-path");
-        sheet.panel.addView(resetPath);
+        resetPath.setTextSize(12);
+        LinearLayout.LayoutParams resetLp=new LinearLayout.LayoutParams(0,UiKit.dp(a,38),1); resetLp.leftMargin=UiKit.dp(a,6);
+        bottomRow.addView(resetPath,resetLp);
+        sheet.panel.addView(bottomRow,UiKit.lp(a,-1,-2));
 
         Runnable syncUi=() -> {
             currentPath.setText("当前默认路径："+DownloadSettings.displayPath(prefs));
